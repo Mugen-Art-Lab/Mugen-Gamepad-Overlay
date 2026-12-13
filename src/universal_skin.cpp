@@ -28,29 +28,30 @@ constexpr Color kDisconnected{231, 118, 95, 255};
 // 560x320 again. The host OBS source keeps its original logical dimensions.
 // Only this adapter scales primitives: imported skins are unaffected.
 class ScaledCanvas {
+    static constexpr int kScale = static_cast<int>(kUniversalRenderScale);
 public:
     explicit ScaledCanvas(PixelCanvas &target) : target_(target) {}
     void clear() { target_.clear(); }
     void fill_rounded_rect(int x, int y, int w, int h, int r, Color c)
-    { target_.fill_rounded_rect(4 * x, 4 * y, 4 * w, 4 * h, 4 * r, c); }
+    { target_.fill_rounded_rect(kScale * x, kScale * y, kScale * w, kScale * h, kScale * r, c); }
     void fill_circle(int x, int y, int r, Color c)
-    { target_.fill_circle(4 * x, 4 * y, 4 * r, c); }
+    { target_.fill_circle(kScale * x, kScale * y, kScale * r, c); }
     void fill_ellipse(int x, int y, int rx, int ry, Color c)
-    { target_.fill_ellipse(4 * x, 4 * y, 4 * rx, 4 * ry, c); }
+    { target_.fill_ellipse(kScale * x, kScale * y, kScale * rx, kScale * ry, c); }
     void stroke_circle(int x, int y, int r, int thick, Color c)
-    { target_.stroke_circle(4 * x, 4 * y, 4 * r, 4 * thick, c); }
+    { target_.stroke_circle(kScale * x, kScale * y, kScale * r, kScale * thick, c); }
     void stroke_ellipse(int x, int y, int rx, int ry, int thick, Color c)
-    { target_.stroke_ellipse(4 * x, 4 * y, 4 * rx, 4 * ry, 4 * thick, c); }
+    { target_.stroke_ellipse(kScale * x, kScale * y, kScale * rx, kScale * ry, kScale * thick, c); }
     void stroke_rect(int x, int y, int w, int h, int thick, Color c)
-    { target_.stroke_rect(4 * x, 4 * y, 4 * w, 4 * h, 4 * thick, c); }
+    { target_.stroke_rect(kScale * x, kScale * y, kScale * w, kScale * h, kScale * thick, c); }
     void line(int x0, int y0, int x1, int y1, int thick, Color c)
-    { target_.line(4 * x0, 4 * y0, 4 * x1, 4 * y1, 4 * thick, c); }
+    { target_.line(kScale * x0, kScale * y0, kScale * x1, kScale * y1, kScale * thick, c); }
     void fill_polygon(const std::vector<CanvasPoint> &points, Color c)
     {
         std::vector<CanvasPoint> scaled;
         scaled.reserve(points.size());
         for (const CanvasPoint &p : points)
-            scaled.push_back({4.0F * p.x, 4.0F * p.y});
+            scaled.push_back({static_cast<float>(kScale) * p.x, static_cast<float>(kScale) * p.y});
         target_.fill_polygon(scaled, c);
     }
     void stroke_polygon(const std::vector<CanvasPoint> &points, int thick, Color c)
@@ -58,8 +59,8 @@ public:
         std::vector<CanvasPoint> scaled;
         scaled.reserve(points.size());
         for (const CanvasPoint &p : points)
-            scaled.push_back({4.0F * p.x, 4.0F * p.y});
-        target_.stroke_polygon(scaled, 4 * thick, c);
+            scaled.push_back({static_cast<float>(kScale) * p.x, static_cast<float>(kScale) * p.y});
+        target_.stroke_polygon(scaled, kScale * thick, c);
     }
     // Queue the tiny 5x7 pixel font until after all geometric primitives.
     // Render at native 2x pixels without the previous downsample, preserving
@@ -70,8 +71,8 @@ public:
     void draw_labels(PixelCanvas &output) const
     {
         for (const Label &label : labels_)
-            output.text(2 * label.x, 2 * label.y, label.value,
-                        2 * label.scale, label.color, label.center);
+            output.text(kScale * label.x, kScale * label.y, label.value,
+                        kScale * label.scale, label.color, label.center);
     }
 
 private:
@@ -409,12 +410,11 @@ void draw_universal_skin(PixelCanvas &output, const GamepadState &state,
     if (output.width() != kUniversalRenderWidth || output.height() != kUniversalRenderHeight)
         return;
 
-    // 4x geometry resolves into the 2x OBS texture, retaining crisp edges.
-    // The tiny technical font is drawn separately after the AA resolve.
-    static thread_local PixelCanvas geometry(kUniversalSkinWidth * 4U,
-                                             kUniversalSkinHeight * 4U);
-    static thread_local PixelCanvas shell_background(kUniversalSkinWidth * 4U,
-                                                     kUniversalSkinHeight * 4U);
+    // Draw directly into the 2x OBS texture. The previous 4x intermediate
+    // performed four times as many pixel operations before downsampling,
+    // although the host ultimately displayed the same 2x texture.
+    static thread_local PixelCanvas geometry(kUniversalRenderWidth, kUniversalRenderHeight);
+    static thread_local PixelCanvas shell_background(kUniversalRenderWidth, kUniversalRenderHeight);
     static thread_local ControllerVisualProfile cached_profile =
         ControllerVisualProfile::Generic;
     static thread_local bool background_valid = false;
@@ -491,7 +491,7 @@ void draw_universal_skin(PixelCanvas &output, const GamepadState &state,
     canvas.fill_circle(280, 292, 5, status);
     canvas.text(280, 300, state.connected ? "INPUT READY" : "NO GAMEPAD", 1,
                 state.connected ? kMuted : kDisconnected, true);
-    output.downsample_from_2x(geometry);
+    output.copy_from(geometry);
     canvas.draw_labels(output);
 }
 
