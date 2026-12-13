@@ -320,24 +320,13 @@ FaceButtonLabels face_button_labels_from_type(SDL_GamepadType type)
     return labels;
 }
 
-FaceButtonLabels face_button_labels_from_gamepad(SDL_Gamepad *gamepad)
+FaceButtonLabels face_button_labels_from_sample(const GamepadSample &sample)
 {
-    if (!gamepad)
-        return xbox_face_button_labels();
-
     FaceButtonLabels labels;
-    labels.south = face_glyph_from_sdl(
-        SDL_GetGamepadButtonLabel(gamepad, SDL_GAMEPAD_BUTTON_SOUTH),
-        SDL_GAMEPAD_BUTTON_SOUTH);
-    labels.east = face_glyph_from_sdl(
-        SDL_GetGamepadButtonLabel(gamepad, SDL_GAMEPAD_BUTTON_EAST),
-        SDL_GAMEPAD_BUTTON_EAST);
-    labels.west = face_glyph_from_sdl(
-        SDL_GetGamepadButtonLabel(gamepad, SDL_GAMEPAD_BUTTON_WEST),
-        SDL_GAMEPAD_BUTTON_WEST);
-    labels.north = face_glyph_from_sdl(
-        SDL_GetGamepadButtonLabel(gamepad, SDL_GAMEPAD_BUTTON_NORTH),
-        SDL_GAMEPAD_BUTTON_NORTH);
+    labels.south = face_glyph_from_sdl(sample.face_labels[0], SDL_GAMEPAD_BUTTON_SOUTH);
+    labels.east = face_glyph_from_sdl(sample.face_labels[1], SDL_GAMEPAD_BUTTON_EAST);
+    labels.west = face_glyph_from_sdl(sample.face_labels[2], SDL_GAMEPAD_BUTTON_WEST);
+    labels.north = face_glyph_from_sdl(sample.face_labels[3], SDL_GAMEPAD_BUTTON_NORTH);
     return labels;
 }
 
@@ -370,28 +359,10 @@ ControllerVisualProfile visual_profile_from_type(SDL_GamepadType type)
     }
 }
 
-struct ConnectedGamepad {
-    SDL_JoystickID id = 0;
-    SDL_GamepadType type = SDL_GAMEPAD_TYPE_UNKNOWN;
-    std::string name;
-};
-
 std::vector<ConnectedGamepad> connected_gamepads()
 {
-    std::vector<ConnectedGamepad> result;
-    int count = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    if (ids && count > 0)
-        result.reserve(static_cast<size_t>(count));
-
-    for (int i = 0; ids && i < count; ++i) {
-        const char *name = SDL_GetGamepadNameForID(ids[i]);
-        result.push_back({ids[i], SDL_GetGamepadTypeForID(ids[i]),
-                          name && *name ? name : "Gamepad"});
-    }
-
-    SDL_free(ids);
-    return result;
+    const auto snapshot = device_snapshot();
+    return snapshot ? snapshot->devices : std::vector<ConnectedGamepad>{};
 }
 
 std::string gamepad_display_label(const ConnectedGamepad &gamepad)
@@ -414,23 +385,21 @@ std::string localized_device_label(const char *translation_key,
     return result;
 }
 
-std::string connected_gamepads_signature(const std::vector<ConnectedGamepad> &gamepads)
+SDL_GamepadType selected_gamepad_type(const std::string &requested_device)
 {
-    std::string signature;
-    for (const ConnectedGamepad &gamepad : gamepads) {
-        signature += std::to_string(static_cast<uint32_t>(gamepad.id));
-        signature.push_back('\x1f');
-        signature += std::to_string(static_cast<int>(gamepad.type));
-        signature.push_back('\x1f');
-        signature += gamepad.name;
-        signature.push_back('\x1e');
-    }
-    return signature;
-}
+    const auto gamepads = connected_gamepads();
+    if (gamepads.empty())
+        return SDL_GAMEPAD_TYPE_UNKNOWN;
 
-std::string current_gamepad_signature()
-{
-    return connected_gamepads_signature(connected_gamepads());
+    if (requested_device == "auto")
+        return gamepads.front().type;
+
+    const unsigned long parsed = std::strtoul(requested_device.c_str(), nullptr, 10);
+    const auto it = std::find_if(gamepads.begin(), gamepads.end(),
+        [parsed](const ConnectedGamepad &gamepad) {
+            return static_cast<unsigned long>(gamepad.id) == parsed;
+        });
+    return it != gamepads.end() ? it->type : SDL_GAMEPAD_TYPE_UNKNOWN;
 }
 
 SDL_JoystickID selected_gamepad_id(obs_data_t *settings)
@@ -442,11 +411,8 @@ SDL_JoystickID selected_gamepad_id(obs_data_t *settings)
         return static_cast<SDL_JoystickID>(parsed);
     }
 
-    int count = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    const SDL_JoystickID selected = ids && count > 0 ? ids[0] : 0;
-    SDL_free(ids);
-    return selected;
+    const auto gamepads = connected_gamepads();
+    return gamepads.empty() ? 0 : gamepads.front().id;
 }
 
 FaceButtonLabels face_button_labels_from_settings(obs_data_t *settings)
@@ -465,8 +431,12 @@ FaceButtonLabels face_button_labels_from_settings(obs_data_t *settings)
         return xbox_face_button_labels();
 
     const SDL_JoystickID selected = selected_gamepad_id(settings);
-    return selected != 0 ? face_button_labels_from_type(SDL_GetGamepadTypeForID(selected))
-                         : xbox_face_button_labels();
+    const auto gamepads = connected_gamepads();
+    const auto it = std::find_if(gamepads.begin(), gamepads.end(),
+        [selected](const ConnectedGamepad &gamepad) { return gamepad.id == selected; });
+    return selected != 0 && it != gamepads.end()
+               ? face_button_labels_from_type(it->type)
+               : xbox_face_button_labels();
 }
 
 const char *face_button_glyph_text(FaceButtonGlyph glyph)
@@ -699,7 +669,7 @@ float clamp01(float value)
 
 bool nearly_equal(float a, float b)
 {
-    return std::abs(a - b) < 0.004F;
+    return std::abs(a - b) < kInputStateChangeEpsilon;
 }
 
 bool state_equal(const GamepadState &a, const GamepadState &b)
@@ -708,6 +678,27 @@ bool state_equal(const GamepadState &a, const GamepadState &b)
            nearly_equal(a.left_y, b.left_y) && nearly_equal(a.right_x, b.right_x) &&
            nearly_equal(a.right_y, b.right_y) && nearly_equal(a.left_trigger, b.left_trigger) &&
            nearly_equal(a.right_trigger, b.right_trigger);
+}
+
+bool pair_has_visual(const GpvLayerPair &pair)
+{
+    return pair.normal.has_value() || pair.pressed.has_value();
+}
+
+bool trigger_visual_equal(const GpvTriggerVisual &trigger, float a, float b,
+                          float threshold)
+{
+    if (trigger.analog && !nearly_equal(a, b))
+        return false;
+
+    if (pair_has_visual(trigger.button)) {
+        const float normalized_threshold = clamp01(threshold);
+        if ((clamp01(a) >= normalized_threshold) !=
+            (clamp01(b) >= normalized_threshold))
+            return false;
+    }
+
+    return true;
 }
 
 bool open_external_url(const char *url)
@@ -740,12 +731,19 @@ GamepadSource::GamepadSource(obs_data_t *settings, obs_source_t *source) : sourc
         source_, "MugenGamepadOverlay.Toggle", obs_module_text("Hotkey.ToggleOverlay"),
         toggle_hotkey_callback, this);
     update(settings);
-    draw(GamepadState{});
-    connected_gamepads_signature_ = current_gamepad_signature();
+    // The shared device hub is started before source registration.
+    device_revision_seen_ = device_revision();
+    render_thread_ = std::thread(&GamepadSource::render_worker_loop, this);
 }
 
 GamepadSource::~GamepadSource()
 {
+    render_stopping_.store(true, std::memory_order_release);
+    pending_render_job_.store(nullptr, std::memory_order_release);
+    render_wake_.release();
+    if (render_thread_.joinable())
+        render_thread_.join();
+
     if (toggle_hotkey_id_ != OBS_INVALID_HOTKEY_ID) {
         obs_hotkey_unregister(toggle_hotkey_id_);
         toggle_hotkey_id_ = OBS_INVALID_HOTKEY_ID;
@@ -767,12 +765,11 @@ void GamepadSource::toggle_runtime_enabled()
     runtime_enabled_ = !runtime_enabled_;
     if (!runtime_enabled_)
         close_gamepad();
-    else
-        reconnect_elapsed_ = 1.0F;
 
+    // The worker publishes a transparent frame when runtime_enabled_ is false.
+    needs_redraw_ = true;
     has_last_state_ = false;
-    draw(GamepadState{});
-    texture_dirty_ = true;
+    publish_render_config();
     blog(LOG_INFO, "[Mugen Gamepad Overlay] Runtime overlay %s by hotkey",
          runtime_enabled_ ? "enabled" : "disabled");
 }
@@ -1023,131 +1020,114 @@ obs_properties_t *GamepadSource::properties(void *data)
 
 void GamepadSource::destroy_texture()
 {
-    if (!texture_)
+    if (!texture_) {
+        texture_width_ = 0;
+        texture_height_ = 0;
+        texture_config_revision_ = 0;
         return;
+    }
     obs_enter_graphics();
     gs_texture_destroy(texture_);
     obs_leave_graphics();
     texture_ = nullptr;
+    texture_width_ = 0;
+    texture_height_ = 0;
+    texture_config_revision_ = 0;
 }
 
 void GamepadSource::replace_skin(SkinDefinition &&skin)
 {
-    const bool dimensions_changed = canvas_.width() != skin.width || canvas_.height() != skin.height;
-    skin_definition_ = std::move(skin);
-    input_overlay_preset_ = {};
-    gamepadviewer_skin_ = {};
+    const uint32_t width = skin.width;
+    const uint32_t height = skin.height;
+    const bool dimensions_changed = canvas_width_ != width || canvas_height_ != height;
+    skin_definition_ = std::make_shared<SkinDefinition>(std::move(skin));
+    input_overlay_preset_.reset();
+    input_overlay_usage_ = {};
+    gamepadviewer_skin_.reset();
     visible_skin_error_.clear();
     render_mode_ = RenderMode::Mugen;
-
     if (dimensions_changed) {
-        destroy_texture();
-        canvas_.resize(skin_definition_.width, skin_definition_.height);
-        texture_ready_logged_ = false;
-        texture_failure_logged_ = false;
+        canvas_width_ = width;
+        canvas_height_ = height;
     }
-
-    // Logical dimensions may change even if the physical texture resolution
-    // happens to match the 2x built-in skin (e.g. a 1120x640 imported atlas).
-    output_width_.store(skin_definition_.width, std::memory_order_relaxed);
-    output_height_.store(skin_definition_.height, std::memory_order_relaxed);
-    texture_dirty_ = true;
+    output_width_.store(width, std::memory_order_relaxed);
+    output_height_.store(height, std::memory_order_relaxed);
     has_last_state_ = false;
 }
 
 void GamepadSource::replace_input_overlay(InputOverlayPreset &&preset)
 {
-    const bool dimensions_changed = canvas_.width() != preset.width || canvas_.height() != preset.height;
-    input_overlay_preset_ = std::move(preset);
-    gamepadviewer_skin_ = {};
+    const uint32_t width = preset.width;
+    const uint32_t height = preset.height;
+    const bool dimensions_changed = canvas_width_ != width || canvas_height_ != height;
+    input_overlay_preset_ = std::make_shared<InputOverlayPreset>(std::move(preset));
+    input_overlay_usage_ = input_overlay_input_usage(*input_overlay_preset_);
+    gamepadviewer_skin_.reset();
     visible_skin_error_.clear();
     render_mode_ = RenderMode::InputOverlay;
-
     if (dimensions_changed) {
-        destroy_texture();
-        canvas_.resize(input_overlay_preset_.width, input_overlay_preset_.height);
-        texture_ready_logged_ = false;
-        texture_failure_logged_ = false;
+        canvas_width_ = width;
+        canvas_height_ = height;
     }
-
-    // Logical dimensions may change even if the physical texture resolution
-    // happens to match the 2x built-in skin (e.g. a 1120x640 imported atlas).
-    output_width_.store(input_overlay_preset_.width, std::memory_order_relaxed);
-    output_height_.store(input_overlay_preset_.height, std::memory_order_relaxed);
-    texture_dirty_ = true;
+    output_width_.store(width, std::memory_order_relaxed);
+    output_height_.store(height, std::memory_order_relaxed);
     has_last_state_ = false;
 }
 
 void GamepadSource::replace_gamepadviewer(GamepadViewerSkin &&skin)
 {
-    const bool dimensions_changed = canvas_.width() != skin.width || canvas_.height() != skin.height;
-    gamepadviewer_skin_ = std::move(skin);
-    input_overlay_preset_ = {};
+    const uint32_t width = skin.width;
+    const uint32_t height = skin.height;
+    const bool dimensions_changed = canvas_width_ != width || canvas_height_ != height;
+    gamepadviewer_skin_ = std::make_shared<GamepadViewerSkin>(std::move(skin));
+    input_overlay_preset_.reset();
+    input_overlay_usage_ = {};
     visible_skin_error_.clear();
     render_mode_ = RenderMode::GamepadViewer;
-
     if (dimensions_changed) {
-        destroy_texture();
-        canvas_.resize(gamepadviewer_skin_.width, gamepadviewer_skin_.height);
-        texture_ready_logged_ = false;
-        texture_failure_logged_ = false;
+        canvas_width_ = width;
+        canvas_height_ = height;
     }
-
-    // Logical dimensions may change even if the physical texture resolution
-    // happens to match the 2x built-in skin (e.g. a 1120x640 imported atlas).
-    output_width_.store(gamepadviewer_skin_.width, std::memory_order_relaxed);
-    output_height_.store(gamepadviewer_skin_.height, std::memory_order_relaxed);
-    texture_dirty_ = true;
+    output_width_.store(width, std::memory_order_relaxed);
+    output_height_.store(height, std::memory_order_relaxed);
     has_last_state_ = false;
 }
 
 void GamepadSource::replace_universal()
 {
-    // Double the *texture* resolution, not the OBS source dimensions.
-    // Existing source transforms keep their original 560x320 coordinate space.
-    const bool dimensions_changed = canvas_.width() != kUniversalRenderWidth ||
-                                    canvas_.height() != kUniversalRenderHeight;
-    skin_definition_ = {};
-    input_overlay_preset_ = {};
-    gamepadviewer_skin_ = {};
+    const bool dimensions_changed = canvas_width_ != kUniversalRenderWidth ||
+                                    canvas_height_ != kUniversalRenderHeight;
+    skin_definition_.reset();
+    input_overlay_preset_.reset();
+    input_overlay_usage_ = {};
+    gamepadviewer_skin_.reset();
     visible_skin_error_.clear();
     render_mode_ = RenderMode::Universal;
-
     if (dimensions_changed) {
-        destroy_texture();
-        canvas_.resize(kUniversalRenderWidth, kUniversalRenderHeight);
-        texture_ready_logged_ = false;
-        texture_failure_logged_ = false;
+        canvas_width_ = kUniversalRenderWidth;
+        canvas_height_ = kUniversalRenderHeight;
     }
-
     output_width_.store(kUniversalSkinWidth, std::memory_order_relaxed);
     output_height_.store(kUniversalSkinHeight, std::memory_order_relaxed);
-    texture_dirty_ = true;
     has_last_state_ = false;
 }
 
 void GamepadSource::replace_error(std::string error)
 {
-    const bool dimensions_changed = canvas_.width() != kErrorSkinWidth ||
-                                    canvas_.height() != kErrorSkinHeight;
-    skin_definition_ = {};
-    input_overlay_preset_ = {};
-    gamepadviewer_skin_ = {};
+    const bool dimensions_changed = canvas_width_ != kErrorSkinWidth ||
+                                    canvas_height_ != kErrorSkinHeight;
+    skin_definition_.reset();
+    input_overlay_preset_.reset();
+    input_overlay_usage_ = {};
+    gamepadviewer_skin_.reset();
     visible_skin_error_ = std::move(error);
     render_mode_ = RenderMode::Error;
-
     if (dimensions_changed) {
-        destroy_texture();
-        canvas_.resize(kErrorSkinWidth, kErrorSkinHeight);
-        texture_ready_logged_ = false;
-        texture_failure_logged_ = false;
+        canvas_width_ = kErrorSkinWidth;
+        canvas_height_ = kErrorSkinHeight;
     }
-
-    // Logical dimensions may change even if the physical texture resolution
-    // happens to match the 2x built-in skin (e.g. a 1120x640 imported atlas).
     output_width_.store(kErrorSkinWidth, std::memory_order_relaxed);
     output_height_.store(kErrorSkinHeight, std::memory_order_relaxed);
-    texture_dirty_ = true;
     has_last_state_ = false;
 }
 
@@ -1188,20 +1168,9 @@ UniversalSkinOptions GamepadSource::universal_options() const
     } else if (universal_visual_profile_ == "generic") {
         options.profile = ControllerVisualProfile::Generic;
     } else {
-        SDL_GamepadType type = SDL_GAMEPAD_TYPE_UNKNOWN;
-        if (gamepad_) {
-            type = SDL_GetGamepadType(gamepad_);
-        } else if (requested_device_ != "auto") {
-            const unsigned long parsed = std::strtoul(requested_device_.c_str(), nullptr, 10);
-            if (parsed != 0)
-                type = SDL_GetGamepadTypeForID(static_cast<SDL_JoystickID>(parsed));
-        } else {
-            int count = 0;
-            SDL_JoystickID *ids = SDL_GetGamepads(&count);
-            if (ids && count > 0)
-                type = SDL_GetGamepadTypeForID(ids[0]);
-            SDL_free(ids);
-        }
+        const SDL_GamepadType type = has_sample_ && last_sample_.connected
+                                         ? last_sample_.type
+                                         : selected_gamepad_type(requested_device_);
         options.profile = visual_profile_from_type(type);
     }
     options.face_buttons = resolved_face_button_labels();
@@ -1223,22 +1192,9 @@ FaceButtonLabels GamepadSource::resolved_face_button_labels() const
 {
     if (face_button_labels_mode_ != "auto")
         return manual_face_button_labels(face_button_labels_mode_);
-    if (gamepad_)
-        return face_button_labels_from_gamepad(gamepad_);
-
-    SDL_JoystickID selected = 0;
-    if (requested_device_ != "auto") {
-        const unsigned long parsed = std::strtoul(requested_device_.c_str(), nullptr, 10);
-        selected = static_cast<SDL_JoystickID>(parsed);
-    } else {
-        int count = 0;
-        SDL_JoystickID *ids = SDL_GetGamepads(&count);
-        if (ids && count > 0)
-            selected = ids[0];
-        SDL_free(ids);
-    }
-    return selected != 0 ? face_button_labels_from_type(SDL_GetGamepadTypeForID(selected))
-                         : xbox_face_button_labels();
+    if (has_sample_ && last_sample_.connected)
+        return face_button_labels_from_sample(last_sample_);
+    return face_button_labels_from_type(selected_gamepad_type(requested_device_));
 }
 
 bool GamepadSource::load_selected_skin(const std::string &skin_id, const std::string &custom_path,
@@ -1315,7 +1271,7 @@ bool GamepadSource::load_selected_skin(const std::string &skin_id, const std::st
             skin_status_.clear();
             replace_skin(std::move(loaded));
             blog(LOG_INFO, "[Mugen Gamepad Overlay] Loaded experimental Mugen JSON skin: %s (%ux%u)",
-                 skin_definition_.source_path.c_str(), skin_definition_.width, skin_definition_.height);
+                 skin_definition_->source_path.c_str(), skin_definition_->width, skin_definition_->height);
             return true;
         }
     } else {
@@ -1345,6 +1301,7 @@ bool GamepadSource::load_selected_skin(const std::string &skin_id, const std::st
 
 void GamepadSource::update(obs_data_t *settings)
 {
+    PerfScope timing(perf_, PerfStage::Settings);
     std::lock_guard<std::mutex> lock(mutex_);
 
     const char *device = obs_data_get_string(settings, "device_id");
@@ -1374,9 +1331,9 @@ void GamepadSource::update(obs_data_t *settings)
 
     const bool device_changed = new_device != requested_device_;
     const bool current_skin_missing =
-        render_mode_ == RenderMode::InputOverlay ? input_overlay_preset_.elements.empty()
-        : render_mode_ == RenderMode::GamepadViewer ? gamepadviewer_skin_.loaded_layers == 0
-        : render_mode_ == RenderMode::Mugen ? skin_definition_.elements.empty()
+        render_mode_ == RenderMode::InputOverlay ? !input_overlay_preset_ || input_overlay_preset_->elements.empty()
+        : render_mode_ == RenderMode::GamepadViewer ? !gamepadviewer_skin_ || gamepadviewer_skin_->loaded_layers == 0
+        : render_mode_ == RenderMode::Mugen ? !skin_definition_ || skin_definition_->elements.empty()
         : render_mode_ == RenderMode::Error;
     const bool skin_changed = new_skin != skin_id_ || new_custom_path != custom_skin_path_ ||
                               new_input_overlay_config != input_overlay_config_path_ ||
@@ -1457,7 +1414,7 @@ void GamepadSource::update(obs_data_t *settings)
 
     // High-resolution test: fix the OBS logical canvas at 1120x640 across
     // skin families. The technical skin already has a native 1120x640 raster;
-    // imported skins keep their own native atlas/CSS coordinates in canvas_.
+    // imported skins keep their own native atlas/CSS coordinates in the worker canvas.
     // Legacy behavior remains untouched with this option disabled.
     if (high_res_canvas_output_) {
         output_width_.store(kUniversalRenderWidth, std::memory_order_relaxed);
@@ -1466,71 +1423,44 @@ void GamepadSource::update(obs_data_t *settings)
         output_width_.store(kUniversalSkinWidth, std::memory_order_relaxed);
         output_height_.store(kUniversalSkinHeight, std::memory_order_relaxed);
     } else {
-        output_width_.store(canvas_.width(), std::memory_order_relaxed);
-        output_height_.store(canvas_.height(), std::memory_order_relaxed);
+        output_width_.store(canvas_width_, std::memory_order_relaxed);
+        output_height_.store(canvas_height_, std::memory_order_relaxed);
     }
 
-    texture_dirty_ = true;
     has_last_state_ = false;
+    needs_redraw_ = true;
+    publish_render_config();
 }
 
 void GamepadSource::close_gamepad()
 {
-    if (gamepad_) {
-        SDL_CloseGamepad(gamepad_);
-        gamepad_ = nullptr;
-        joystick_ = nullptr;
-        opened_id_ = 0;
-    }
+    if (hub_requested_ && source_)
+        request_device(source_, std::nullopt);
+    hub_requested_ = false;
+    has_sample_ = false;
+    last_sample_ = {};
 }
 
-void GamepadSource::try_open_gamepad()
+void GamepadSource::request_gamepad()
 {
-    int count = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    if (!ids || count <= 0) {
-        SDL_free(ids);
+    if (!source_ || !runtime_enabled_ || !polling_enabled_) {
+        close_gamepad();
         return;
     }
 
-    SDL_JoystickID selected = ids[0];
+    SDL_JoystickID selected = 0; // SDL ID 0 means automatic selection in DeviceHub.
     if (requested_device_ != "auto") {
-        const unsigned long parsed = std::strtoul(requested_device_.c_str(), nullptr, 10);
-        selected = 0;
-        for (int i = 0; i < count; ++i) {
-            if (static_cast<unsigned long>(ids[i]) == parsed) {
-                selected = ids[i];
-                break;
-            }
+        char *end = nullptr;
+        const unsigned long parsed = std::strtoul(requested_device_.c_str(), &end, 10);
+        if (parsed == 0 || end == requested_device_.c_str() || !end || *end != '\0') {
+            close_gamepad();
+            return;
         }
+        selected = static_cast<SDL_JoystickID>(parsed);
     }
 
-    if (selected != 0) {
-        gamepad_ = SDL_OpenGamepad(selected);
-        if (gamepad_) {
-            joystick_ = SDL_GetGamepadJoystick(gamepad_);
-            opened_id_ = selected;
-            has_back_ = SDL_GamepadHasButton(gamepad_, SDL_GAMEPAD_BUTTON_BACK);
-            has_start_ = SDL_GamepadHasButton(gamepad_, SDL_GAMEPAD_BUTTON_START);
-            has_guide_ = SDL_GamepadHasButton(gamepad_, SDL_GAMEPAD_BUTTON_GUIDE);
-            has_misc1_ = SDL_GamepadHasButton(gamepad_, SDL_GAMEPAD_BUTTON_MISC1);
-            has_touchpad_ = SDL_GamepadHasButton(gamepad_, SDL_GAMEPAD_BUTTON_TOUCHPAD);
-            const char *name = SDL_GetGamepadName(gamepad_);
-            last_open_error_.clear();
-            blog(LOG_INFO,
-                 "[Mugen Gamepad Overlay] Opened gamepad: %s (Back=%d Start=%d Guide=%d Misc1=%d Touchpad=%d)",
-                 name ? name : "unknown", has_back_, has_start_, has_guide_, has_misc1_, has_touchpad_);
-        } else {
-            const char *raw_error = SDL_GetError();
-            const std::string error = raw_error && *raw_error ? raw_error : "unknown SDL error";
-            if (error != last_open_error_) {
-                last_open_error_ = error;
-                blog(LOG_WARNING, "[Mugen Gamepad Overlay] Could not open gamepad: %s", error.c_str());
-            }
-        }
-    }
-
-    SDL_free(ids);
+    request_device(source_, selected);
+    hub_requested_ = true;
 }
 
 float GamepadSource::normalize_axis(Sint16 value) const
@@ -1543,51 +1473,54 @@ float GamepadSource::normalize_axis(Sint16 value) const
     return std::copysign(clamp01(normalized), raw);
 }
 
-float GamepadSource::standard_trigger_value(SDL_GamepadAxis axis) const
+float GamepadSource::standard_trigger_value(SDL_GamepadAxis axis,
+                                             const GamepadSample &sample) const
 {
-    if (!gamepad_)
+    const size_t index = static_cast<size_t>(axis);
+    if (index >= sample.axes.size())
         return 0.0F;
-    return clamp01(static_cast<float>(SDL_GetGamepadAxis(gamepad_, axis)) / 32767.0F);
+    return clamp01(static_cast<float>(sample.axes[index]) / 32767.0F);
 }
 
-bool GamepadSource::binding_pressed(int binding) const
+bool GamepadSource::binding_pressed(int binding, const GamepadSample &sample) const
 {
-    if (!gamepad_ || !joystick_)
+    if (!sample.connected)
         return false;
 
     if (binding >= 0 && binding < SDL_GAMEPAD_BUTTON_COUNT)
-        return SDL_GetGamepadButton(gamepad_, static_cast<SDL_GamepadButton>(binding));
+        return sample.buttons[static_cast<size_t>(binding)];
 
     if (binding >= kTriggerAsButtonBase && binding < kTriggerAsButtonBase + 2) {
         const SDL_GamepadAxis axis = binding == kTriggerAsButtonBase
                                          ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER
                                          : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-        return standard_trigger_value(axis) >= trigger_button_threshold_;
+        return standard_trigger_value(axis, sample) >= trigger_button_threshold_;
     }
 
     if (binding >= kRawButtonBase && binding < kRawButtonBase + 32) {
         const int button = binding - kRawButtonBase;
-        return button < SDL_GetNumJoystickButtons(joystick_) && SDL_GetJoystickButton(joystick_, button);
+        return button >= 0 && static_cast<size_t>(button) < sample.raw_button_count &&
+               sample.raw_buttons[static_cast<size_t>(button)];
     }
 
     if (binding >= kRawHatBase && binding < kRawHatBase + 16) {
         const int encoded = binding - kRawHatBase;
         const int hat = encoded / 4;
         const int direction = encoded % 4;
-        if (hat >= SDL_GetNumJoystickHats(joystick_))
+        if (hat < 0 || static_cast<size_t>(hat) >= sample.raw_hat_count)
             return false;
-        const Uint8 value = SDL_GetJoystickHat(joystick_, hat);
+        const Uint8 value = sample.raw_hats[static_cast<size_t>(hat)];
         static constexpr std::array<Uint8, 4> masks{SDL_HAT_UP, SDL_HAT_RIGHT, SDL_HAT_DOWN, SDL_HAT_LEFT};
-        return (value & masks[direction]) != 0;
+        return (value & masks[static_cast<size_t>(direction)]) != 0;
     }
 
     if (binding >= kRawAxisBase && binding < kRawAxisBase + 8 * kAxisStride) {
         const int encoded = binding - kRawAxisBase;
         const int axis = encoded / kAxisStride;
         const bool positive = (encoded % kAxisStride) == 1;
-        if (axis >= SDL_GetNumJoystickAxes(joystick_))
+        if (axis < 0 || static_cast<size_t>(axis) >= sample.raw_axis_count)
             return false;
-        const float value = normalize_axis(SDL_GetJoystickAxis(joystick_, axis));
+        const float value = normalize_axis(sample.raw_axes[static_cast<size_t>(axis)]);
         return positive ? value > 0.55F : value < -0.55F;
     }
 
@@ -1595,19 +1528,20 @@ bool GamepadSource::binding_pressed(int binding) const
 }
 
 float GamepadSource::trigger_binding_value(int binding,
-                                           SDL_GamepadAxis automatic_axis) const
+                                           SDL_GamepadAxis automatic_axis,
+                                           const GamepadSample &sample) const
 {
-    if (!gamepad_ || !joystick_ || binding == kTriggerSourceDisabled)
+    if (!sample.connected || binding == kTriggerSourceDisabled)
         return 0.0F;
 
     if (binding == kTriggerSourceAutomatic)
-        return standard_trigger_value(automatic_axis);
+        return standard_trigger_value(automatic_axis, sample);
 
     if (binding >= kTriggerAxisSourceBase && binding < kTriggerAxisSourceBase + 2) {
         const SDL_GamepadAxis axis = binding == kTriggerAxisSourceBase
                                          ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER
                                          : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-        return standard_trigger_value(axis);
+        return standard_trigger_value(axis, sample);
     }
 
     if (binding >= kRawTriggerAxisBase &&
@@ -1615,10 +1549,10 @@ float GamepadSource::trigger_binding_value(int binding,
         const int encoded = binding - kRawTriggerAxisBase;
         const int axis = encoded / kRawTriggerAxisStride;
         const int mode = encoded % kRawTriggerAxisStride;
-        if (axis >= SDL_GetNumJoystickAxes(joystick_))
+        if (axis < 0 || static_cast<size_t>(axis) >= sample.raw_axis_count)
             return 0.0F;
 
-        const Sint16 raw = SDL_GetJoystickAxis(joystick_, axis);
+        const Sint16 raw = sample.raw_axes[static_cast<size_t>(axis)];
         if (mode == 0)
             return clamp01((static_cast<float>(raw) + 32768.0F) / 65535.0F);
         if (mode == 1)
@@ -1626,27 +1560,27 @@ float GamepadSource::trigger_binding_value(int binding,
         return clamp01(-static_cast<float>(raw) / 32768.0F);
     }
 
-    return binding_pressed(binding) ? 1.0F : 0.0F;
+    return binding_pressed(binding, sample) ? 1.0F : 0.0F;
 }
 
-GamepadState GamepadSource::read_state() const
+GamepadState GamepadSource::read_state(const GamepadSample *sample) const
 {
     GamepadState state;
-    if (!runtime_enabled_ || !polling_enabled_ || !gamepad_ || !SDL_GamepadConnected(gamepad_))
+    if (!runtime_enabled_ || !polling_enabled_ || !sample || !sample->connected)
         return state;
 
     state.connected = true;
     for (size_t i = 0; i < static_cast<size_t>(Action::Count); ++i)
-        state.pressed[i] = binding_pressed(bindings_[i]);
+        state.pressed[i] = binding_pressed(bindings_[i], *sample);
 
-    state.left_x = normalize_axis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_LEFTX));
-    state.left_y = normalize_axis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_LEFTY));
-    state.right_x = normalize_axis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_RIGHTX));
-    state.right_y = normalize_axis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_RIGHTY));
+    state.left_x = normalize_axis(sample->axes[SDL_GAMEPAD_AXIS_LEFTX]);
+    state.left_y = normalize_axis(sample->axes[SDL_GAMEPAD_AXIS_LEFTY]);
+    state.right_x = normalize_axis(sample->axes[SDL_GAMEPAD_AXIS_RIGHTX]);
+    state.right_y = normalize_axis(sample->axes[SDL_GAMEPAD_AXIS_RIGHTY]);
     state.left_trigger = trigger_binding_value(trigger_bindings_[kLeftTriggerIndex],
-                                               SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+                                               SDL_GAMEPAD_AXIS_LEFT_TRIGGER, *sample);
     state.right_trigger = trigger_binding_value(trigger_bindings_[kRightTriggerIndex],
-                                                SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+                                                SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, *sample);
 
     if (dpad_input_mode_ != "buttons") {
         const bool axis_up = state.left_y <= -dpad_axis_threshold_;
@@ -1666,45 +1600,190 @@ GamepadState GamepadSource::read_state() const
     return state;
 }
 
+bool GamepadSource::render_state_equal(const GamepadState &a, const GamepadState &b) const
+{
+    if (render_mode_ != RenderMode::GamepadViewer)
+        return state_equal(a, b);
+
+    if (a.connected != b.connected || a.pressed != b.pressed)
+        return false;
+
+    if (!gamepadviewer_skin_)
+        return state_equal(a, b);
+    const auto &left_stick = gamepadviewer_skin_->actions[static_cast<size_t>(Action::LeftStick)];
+    if (pair_has_visual(left_stick) &&
+        (!nearly_equal(a.left_x, b.left_x) || !nearly_equal(a.left_y, b.left_y)))
+        return false;
+
+    const auto &right_stick = gamepadviewer_skin_->actions[static_cast<size_t>(Action::RightStick)];
+    if (pair_has_visual(right_stick) &&
+        (!nearly_equal(a.right_x, b.right_x) || !nearly_equal(a.right_y, b.right_y)))
+        return false;
+
+    if (!trigger_visual_equal(gamepadviewer_skin_->left_trigger, a.left_trigger,
+                              b.left_trigger, gamepadviewer_trigger_threshold_))
+        return false;
+    if (!trigger_visual_equal(gamepadviewer_skin_->right_trigger, a.right_trigger,
+                              b.right_trigger, gamepadviewer_trigger_threshold_))
+        return false;
+
+    return true;
+}
+
 void GamepadSource::tick(float seconds)
 {
+    const bool showing = source_ && obs_source_showing(source_);
+    perf_.report(source_, "candidate_v3");
+    if (perf_enabled())
+        perf_.add(showing ? PerfStage::ShowingTick : PerfStage::HiddenTick);
+    PerfScope total(perf_, PerfStage::Tick);
+
     bool refresh_properties = false;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-
-        if (!runtime_enabled_)
-            return;
-
-        if (polling_enabled_)
-            SDL_UpdateGamepads();
-
-        if (gamepad_ && !SDL_GamepadConnected(gamepad_)) {
-            blog(LOG_INFO, "[Mugen Gamepad Overlay] Gamepad disconnected");
+    if (!showing) {
+        // OBS still invokes video_tick for hidden sources. Do not poll SDL,
+        // read device state, or rasterize; the hub performs only slow discovery.
+        if (was_showing_ || hub_requested_) {
+            PerfScope wait(perf_, PerfStage::TickWait);
+            std::lock_guard<std::mutex> lock(mutex_);
+            wait.finish();
             close_gamepad();
-        }
-
-        reconnect_elapsed_ += seconds;
-        if (!gamepad_ && polling_enabled_ && reconnect_elapsed_ >= 1.0F) {
-            reconnect_elapsed_ = 0.0F;
-            try_open_gamepad();
+            needs_redraw_ = true;
+            has_last_state_ = false;
+            was_showing_ = false;
         }
 
         device_list_scan_elapsed_ += seconds;
-        if (polling_enabled_ && device_list_scan_elapsed_ >= kDeviceListScanInterval) {
+        if (device_list_scan_elapsed_ >= kDeviceListScanInterval) {
             device_list_scan_elapsed_ = 0.0F;
-            const std::string signature = current_gamepad_signature();
-            if (signature != connected_gamepads_signature_) {
-                connected_gamepads_signature_ = signature;
+            const uint64_t revision = device_revision();
+            if (revision != device_revision_seen_) {
+                device_revision_seen_ = revision;
                 refresh_properties = true;
             }
         }
+        if (refresh_properties && source_)
+            obs_source_update_properties(source_);
+        return;
+    }
 
-        const GamepadState state = read_state();
-        if (!has_last_state_ || !state_equal(state, last_state_)) {
-            draw(state);
+    {
+        PerfScope wait(perf_, PerfStage::TickWait);
+        std::lock_guard<std::mutex> lock(mutex_);
+        wait.finish();
+
+        if (!runtime_enabled_) {
+            close_gamepad();
+            has_last_state_ = false;
+            was_showing_ = true;
+            if (needs_redraw_) {
+                submit_render_job(GamepadState{}, universal_options());
+                needs_redraw_ = false;
+            }
+        } else {
+            if (polling_enabled_) {
+                if (!hub_requested_)
+                    request_gamepad();
+            } else {
+                close_gamepad();
+            }
+
+            PerfScope device(perf_, PerfStage::Device);
+            const auto snapshot = polling_enabled_ ? device_snapshot() : nullptr;
+            const GamepadSample *sample = nullptr;
+            if (snapshot) {
+                SDL_JoystickID selected = 0;
+                if (requested_device_ == "auto") {
+                    if (!snapshot->devices.empty())
+                        selected = snapshot->devices.front().id;
+                } else {
+                    char *end = nullptr;
+                    const unsigned long parsed = std::strtoul(requested_device_.c_str(), &end, 10);
+                    if (parsed != 0 && end != requested_device_.c_str() && end && *end == '\0')
+                        selected = static_cast<SDL_JoystickID>(parsed);
+                }
+                if (selected != 0) {
+                    const auto it = std::find_if(snapshot->samples.begin(), snapshot->samples.end(),
+                        [selected](const GamepadSample &candidate) {
+                            return candidate.id == selected && candidate.connected;
+                        });
+                    if (it != snapshot->samples.end())
+                        sample = &*it;
+                }
+            }
+            device.finish();
+
+            if (sample) {
+                last_sample_ = *sample;
+                has_sample_ = true;
+                has_back_ = sample->has_button[SDL_GAMEPAD_BUTTON_BACK];
+                has_start_ = sample->has_button[SDL_GAMEPAD_BUTTON_START];
+                has_guide_ = sample->has_button[SDL_GAMEPAD_BUTTON_GUIDE];
+                has_misc1_ = sample->has_button[SDL_GAMEPAD_BUTTON_MISC1];
+                has_touchpad_ = sample->has_button[SDL_GAMEPAD_BUTTON_TOUCHPAD];
+            } else {
+                has_sample_ = false;
+                last_sample_ = {};
+                has_back_ = true;
+                has_start_ = true;
+                has_guide_ = true;
+                has_misc1_ = false;
+                has_touchpad_ = false;
+            }
+
+            PerfScope read(perf_, PerfStage::Read);
+            const GamepadState state = read_state(sample);
+            read.finish();
+            const bool state_changed = !has_last_state_ || !render_state_equal(state, last_state_);
+            if (render_mode_ == RenderMode::InputOverlay && perf_enabled()) {
+                const std::array<float, 6> values{
+                    state.left_x, state.left_y, state.right_x, state.right_y,
+                    state.left_trigger, state.right_trigger};
+                const std::array<float, 6> previous{
+                    last_state_.left_x, last_state_.left_y, last_state_.right_x,
+                    last_state_.right_y, last_state_.left_trigger, last_state_.right_trigger};
+                uint32_t button_change_mask = 0;
+                if (has_last_state_) {
+                    for (size_t i = 0; i < state.pressed.size(); ++i) {
+                        if (state.pressed[i] != last_state_.pressed[i])
+                            button_change_mask |= (1u << i);
+                    }
+                }
+
+                std::array<int32_t, 6> raw_axes{};
+                const std::array<int32_t, 6> *raw_axes_ptr = nullptr;
+                if (sample && sample->connected) {
+                    raw_axes = {
+                        static_cast<int32_t>(sample->axes[SDL_GAMEPAD_AXIS_LEFTX]),
+                        static_cast<int32_t>(sample->axes[SDL_GAMEPAD_AXIS_LEFTY]),
+                        static_cast<int32_t>(sample->axes[SDL_GAMEPAD_AXIS_RIGHTX]),
+                        static_cast<int32_t>(sample->axes[SDL_GAMEPAD_AXIS_RIGHTY]),
+                        static_cast<int32_t>(sample->axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER]),
+                        static_cast<int32_t>(sample->axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER])};
+                    raw_axes_ptr = &raw_axes;
+                }
+
+                perf_.record_input_state(
+                    values, previous, has_last_state_, state_changed, button_change_mask,
+                    has_last_state_ && state.connected != last_state_.connected,
+                    input_overlay_usage_.analog_axes, input_overlay_usage_.buttons, raw_axes_ptr);
+            }
+            if (state_changed || needs_redraw_ || !was_showing_) {
+                submit_render_job(state, universal_options());
+                needs_redraw_ = false;
+            }
             last_state_ = state;
             has_last_state_ = true;
-            texture_dirty_ = true;
+            was_showing_ = true;
+        }
+
+        device_list_scan_elapsed_ += seconds;
+        if (device_list_scan_elapsed_ >= kDeviceListScanInterval) {
+            device_list_scan_elapsed_ = 0.0F;
+            const uint64_t revision = device_revision();
+            if (revision != device_revision_seen_) {
+                device_revision_seen_ = revision;
+                refresh_properties = true;
+            }
         }
     }
 
@@ -1712,83 +1791,192 @@ void GamepadSource::tick(float seconds)
         obs_source_update_properties(source_);
 }
 
-void GamepadSource::draw(const GamepadState &state)
+void GamepadSource::publish_render_config()
 {
-    canvas_.clear();
-    if (!runtime_enabled_)
+    auto config = std::make_shared<RenderConfig>();
+    config->mode = render_mode_;
+    config->runtime_enabled = runtime_enabled_;
+    config->hide_disconnected = hide_disconnected_;
+    config->gamepadviewer_stick_travel = gamepadviewer_stick_travel_;
+    config->gamepadviewer_trigger_threshold = gamepadviewer_trigger_threshold_;
+    config->skin = skin_definition_;
+    config->input_overlay = input_overlay_preset_;
+    config->gamepadviewer = gamepadviewer_skin_;
+    config->visible_skin_error = visible_skin_error_;
+    config->skin_id = skin_id_;
+    config->texture_width = canvas_width_;
+    config->texture_height = canvas_height_;
+    config->fit_canvas_to_output = high_res_canvas_output_ && render_mode_ != RenderMode::Universal;
+    config->revision = render_config_revision_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    config->output_width = output_width_.load(std::memory_order_relaxed);
+    config->output_height = output_height_.load(std::memory_order_relaxed);
+    render_config_.store(std::move(config), std::memory_order_release);
+}
+
+void GamepadSource::submit_render_job(const GamepadState &state,
+                                      const UniversalSkinOptions &options)
+{
+    if (render_stopping_.load(std::memory_order_acquire))
         return;
-    if (render_mode_ != RenderMode::Error && !state.connected && hide_disconnected_)
+    auto config = render_config_.load(std::memory_order_acquire);
+    if (!config)
         return;
-    switch (render_mode_) {
+
+    auto job = std::make_shared<RenderJob>();
+    job->state = state;
+    job->config = std::move(config);
+    job->universal_options = options;
+    job->config_revision = job->config->revision;
+    job->generation = render_generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+
+    // Atomic replacement means a slow worker always receives the newest state.
+    // Count overwritten jobs; the semaphore only wakes the worker.
+    {
+        PerfScope submit(perf_, PerfStage::JobSubmit);
+        const auto replaced = pending_render_job_.exchange(std::move(job), std::memory_order_acq_rel);
+        if (replaced)
+            perf_.add(PerfStage::FrameSkip);
+        render_wake_.release();
+    }
+}
+
+void GamepadSource::draw_frame(PixelCanvas &canvas, const RenderConfig &config,
+                               const GamepadState &state, const UniversalSkinOptions &options)
+{
+    PerfScope raster(perf_, PerfStage::Draw);
+    if (config.mode != RenderMode::GamepadViewer)
+        canvas.clear();
+    if (!config.runtime_enabled ||
+        (config.mode != RenderMode::Error && !state.connected && config.hide_disconnected)) {
+        if (config.mode == RenderMode::GamepadViewer)
+            canvas.clear();
+        return;
+    }
+    switch (config.mode) {
     case RenderMode::Universal:
-        draw_universal_skin(canvas_, state, universal_options());
+        draw_universal_skin(canvas, state, options);
         break;
     case RenderMode::InputOverlay:
-        draw_input_overlay_preset(canvas_, input_overlay_preset_, state);
+        if (config.input_overlay)
+            draw_input_overlay_preset(canvas, *config.input_overlay, state);
         break;
     case RenderMode::GamepadViewer:
-        draw_gamepadviewer_skin(canvas_, gamepadviewer_skin_, state,
-                                gamepadviewer_stick_travel_,
-                                gamepadviewer_trigger_threshold_);
+        if (config.gamepadviewer)
+            draw_gamepadviewer_skin(canvas, *config.gamepadviewer, state,
+                                    config.gamepadviewer_stick_travel,
+                                    config.gamepadviewer_trigger_threshold);
         break;
     case RenderMode::Mugen:
-        draw_skin(canvas_, skin_definition_, state);
+        if (config.skin)
+            draw_skin(canvas, *config.skin, state);
         break;
     case RenderMode::Error:
-        draw_skin_error(canvas_, visible_skin_error_, skin_id_);
+        draw_skin_error(canvas, config.visible_skin_error, config.skin_id);
         break;
+    }
+}
+
+void GamepadSource::render_worker_loop()
+{
+    RenderFrame producer;
+    for (;;) {
+        render_wake_.acquire();
+        if (render_stopping_.load(std::memory_order_acquire))
+            break;
+
+        auto job = pending_render_job_.exchange(nullptr, std::memory_order_acq_rel);
+        if (!job || !job->config)
+            continue;
+
+        if (producer.canvas.width() != job->config->texture_width ||
+            producer.canvas.height() != job->config->texture_height)
+            producer.canvas.resize(job->config->texture_width, job->config->texture_height);
+
+        draw_frame(producer.canvas, *job->config, job->state, job->universal_options);
+        if (render_stopping_.load(std::memory_order_acquire))
+            break;
+
+        const auto current_config = render_config_.load(std::memory_order_acquire);
+        if (!current_config || current_config->revision != job->config_revision) {
+            perf_.add(PerfStage::FrameSkip);
+            continue;
+        }
+
+        producer.config_revision = job->config_revision;
+        producer.generation = job->generation;
+        {
+            PerfScope publish(perf_, PerfStage::Publish);
+            frame_mailbox_.publish(producer);
+        }
     }
 }
 
 void GamepadSource::render()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    PerfScope total(perf_, PerfStage::Render);
+    PerfScope wait(perf_, PerfStage::RenderWait);
+    const TakeFrame taken = frame_mailbox_.try_take(render_frame_);
+    wait.finish();
 
-    const uint32_t width = canvas_.width();
-    const uint32_t height = canvas_.height();
-    if (!texture_) {
-        const uint8_t *initial = canvas_.data();
-        texture_ = gs_texture_create(width, height, GS_RGBA, 1, &initial, GS_DYNAMIC);
-        texture_dirty_ = false;
-
-        if (texture_) {
-            if (!texture_ready_logged_) {
-                blog(LOG_INFO, "[Mugen Gamepad Overlay] Render texture created: %ux%u RGBA", width, height);
-                texture_ready_logged_ = true;
+    auto config = render_config_.load(std::memory_order_acquire);
+    const bool frame_matches_config =
+        config && render_frame_.config_revision == config->revision;
+    if (frame_matches_config &&
+        (taken == TakeFrame::Taken || (!texture_ && render_frame_.generation != 0))) {
+        PerfScope upload(perf_, PerfStage::Upload);
+        const PixelCanvas &canvas = render_frame_.canvas;
+        const uint32_t width = canvas.width();
+        const uint32_t height = canvas.height();
+        if (!texture_ || texture_width_ != width || texture_height_ != height) {
+            if (texture_) {
+                gs_texture_destroy(texture_);
+                texture_ = nullptr;
             }
-        } else if (!texture_failure_logged_) {
-            blog(LOG_ERROR, "[Mugen Gamepad Overlay] Could not create the render texture");
-            texture_failure_logged_ = true;
+            const uint8_t *initial = canvas.data();
+            texture_ = gs_texture_create(width, height, GS_RGBA, 1, &initial, GS_DYNAMIC);
+            if (texture_) {
+                texture_width_ = width;
+                texture_height_ = height;
+                texture_config_revision_ = render_frame_.config_revision;
+                if (!texture_ready_logged_) {
+                    blog(LOG_INFO, "[Mugen Gamepad Overlay] Render texture created: %ux%u RGBA", width, height);
+                    texture_ready_logged_ = true;
+                }
+                texture_failure_logged_ = false;
+            } else {
+                texture_width_ = 0;
+                texture_height_ = 0;
+                texture_config_revision_ = 0;
+                if (!texture_failure_logged_) {
+                    blog(LOG_ERROR, "[Mugen Gamepad Overlay] Could not create the render texture");
+                    texture_failure_logged_ = true;
+                }
+            }
+        } else if (taken == TakeFrame::Taken) {
+            gs_texture_set_image(texture_, canvas.data(), canvas.pitch(), false);
+            texture_config_revision_ = render_frame_.config_revision;
         }
-    } else if (texture_dirty_) {
-        gs_texture_set_image(texture_, canvas_.data(), canvas_.pitch(), false);
-        texture_dirty_ = false;
     }
 
-    if (!texture_)
+    config = render_config_.load(std::memory_order_acquire);
+    if (!texture_ || !config || !config->runtime_enabled ||
+        texture_config_revision_ != config->revision)
         return;
 
-    const uint32_t output_width = output_width_.load(std::memory_order_relaxed);
-    const uint32_t output_height = output_height_.load(std::memory_order_relaxed);
-
-    if (high_res_canvas_output_ && render_mode_ != RenderMode::Universal &&
-        width > 0 && height > 0 && output_width > 0 && output_height > 0) {
-        // Fit the complete imported texture inside a common 1120x640 source,
-        // maintaining its native rendering resolution and aspect ratio.
-        // Letterbox margins remain transparent; neither artwork nor JSON/CSS
-        // coordinates are reduced to 560x320 on the CPU.
-        const double scale = std::min(static_cast<double>(output_width) / width,
-                                      static_cast<double>(output_height) / height);
+    const uint32_t output_width = config->output_width;
+    const uint32_t output_height = config->output_height;
+    if (config->fit_canvas_to_output &&
+        texture_width_ > 0 && texture_height_ > 0 && output_width > 0 && output_height > 0) {
+        const double scale = std::min(static_cast<double>(output_width) / texture_width_,
+                                      static_cast<double>(output_height) / texture_height_);
         const uint32_t fitted_width = std::min(
-            output_width, std::max(1u, static_cast<uint32_t>(std::lround(width * scale))));
+            output_width, std::max(1u, static_cast<uint32_t>(std::lround(texture_width_ * scale))));
         const uint32_t fitted_height = std::min(
-            output_height, std::max(1u, static_cast<uint32_t>(std::lround(height * scale))));
+            output_height, std::max(1u, static_cast<uint32_t>(std::lround(texture_height_ * scale))));
         const int x = static_cast<int>((output_width - fitted_width) / 2);
         const int y = static_cast<int>((output_height - fitted_height) / 2);
         obs_source_draw(texture_, x, y, fitted_width, fitted_height, false);
     } else {
-        // Technical 2x texture is drawn 1:1 in the HD experiment, retaining
-        // every raster pixel. Legacy mode retains 560x320 logical dimensions.
         obs_source_draw(texture_, 0, 0, output_width, output_height, false);
     }
 }

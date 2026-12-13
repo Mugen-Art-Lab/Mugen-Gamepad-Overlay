@@ -3,10 +3,13 @@
 
 #pragma once
 
+#include "device_hub.hpp"
+#include "frame_mailbox.hpp"
 #include "gamepadviewer_skin.hpp"
 #include "input_overlay_preset.hpp"
 #include "input_types.hpp"
 #include "pixel_canvas.hpp"
+#include "perf_diagnostics.hpp"
 #include "skin.hpp"
 #include "universal_skin.hpp"
 
@@ -17,8 +20,11 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
+#include <semaphore>
 #include <string>
+#include <thread>
 
 namespace mugen {
 
@@ -38,13 +44,20 @@ public:
     static obs_properties_t *properties(void *data);
 
 private:
+    struct RenderConfig;
     void close_gamepad();
-    void try_open_gamepad();
-    bool binding_pressed(int binding) const;
-    float trigger_binding_value(int binding, SDL_GamepadAxis automatic_axis) const;
-    float standard_trigger_value(SDL_GamepadAxis axis) const;
-    GamepadState read_state() const;
-    void draw(const GamepadState &state);
+    void request_gamepad();
+    bool binding_pressed(int binding, const GamepadSample &sample) const;
+    float trigger_binding_value(int binding, SDL_GamepadAxis automatic_axis,
+                                const GamepadSample &sample) const;
+    float standard_trigger_value(SDL_GamepadAxis axis, const GamepadSample &sample) const;
+    GamepadState read_state(const GamepadSample *sample) const;
+    bool render_state_equal(const GamepadState &a, const GamepadState &b) const;
+    void draw_frame(PixelCanvas &canvas, const RenderConfig &config,
+                    const GamepadState &state, const UniversalSkinOptions &options);
+    void publish_render_config();
+    void submit_render_job(const GamepadState &state, const UniversalSkinOptions &options);
+    void render_worker_loop();
     float normalize_axis(Sint16 value) const;
     bool load_selected_skin(const std::string &skin_id, const std::string &custom_path,
                             const std::string &input_overlay_config,
@@ -63,9 +76,9 @@ private:
                                        obs_hotkey_t *hotkey, bool pressed);
 
     obs_source_t *source_ = nullptr;
-    SDL_Gamepad *gamepad_ = nullptr;
-    SDL_Joystick *joystick_ = nullptr; // Owned by gamepad_.
-    SDL_JoystickID opened_id_ = 0;
+    std::atomic<bool> hub_requested_{false};
+    GamepadSample last_sample_{};
+    bool has_sample_ = false;
 
     std::string requested_device_ = "auto";
     std::string skin_id_;
@@ -76,6 +89,40 @@ private:
     std::string input_overlay_image_path_;
     std::string gamepadviewer_css_path_;
     enum class RenderMode { Universal, Mugen, InputOverlay, GamepadViewer, Error };
+
+    struct RenderConfig {
+        RenderMode mode = RenderMode::Universal;
+        uint64_t revision = 0;
+        uint32_t output_width = 480;
+        uint32_t output_height = 270;
+        bool runtime_enabled = true;
+        bool hide_disconnected = false;
+        float gamepadviewer_stick_travel = 0.18F;
+        float gamepadviewer_trigger_threshold = 0.35F;
+        std::shared_ptr<const SkinDefinition> skin;
+        std::shared_ptr<const InputOverlayPreset> input_overlay;
+        std::shared_ptr<const GamepadViewerSkin> gamepadviewer;
+        std::string visible_skin_error;
+        std::string skin_id;
+        uint32_t texture_width = 480;
+        uint32_t texture_height = 270;
+        bool fit_canvas_to_output = false;
+    };
+
+    struct RenderJob {
+        GamepadState state{};
+        std::shared_ptr<const RenderConfig> config;
+        UniversalSkinOptions universal_options{};
+        uint64_t config_revision = 0;
+        uint64_t generation = 0;
+    };
+
+    struct RenderFrame {
+        PixelCanvas canvas{1, 1};
+        uint64_t config_revision = 0;
+        uint64_t generation = 0;
+    };
+
     RenderMode render_mode_ = RenderMode::Universal;
     bool hide_disconnected_ = false;
     bool polling_enabled_ = true;
@@ -94,31 +141,45 @@ private:
     bool has_guide_ = true;
     bool has_misc1_ = false;
     bool has_touchpad_ = false;
-    float reconnect_elapsed_ = 0.0F;
     float device_list_scan_elapsed_ = 0.0F;
-    std::string connected_gamepads_signature_;
+    uint64_t device_revision_seen_ = 0;
 
     std::array<int, static_cast<size_t>(Action::Count)> bindings_{};
     std::array<int, 2> trigger_bindings_{};
 
-    SkinDefinition skin_definition_;
-    InputOverlayPreset input_overlay_preset_;
-    GamepadViewerSkin gamepadviewer_skin_;
-    PixelCanvas canvas_{480, 270};
+    std::shared_ptr<const SkinDefinition> skin_definition_;
+    std::shared_ptr<const InputOverlayPreset> input_overlay_preset_;
+    InputOverlayInputUsage input_overlay_usage_{};
+    std::shared_ptr<const GamepadViewerSkin> gamepadviewer_skin_;
+    uint32_t canvas_width_ = 480;
+    uint32_t canvas_height_ = 270;
     std::atomic<uint32_t> output_width_{480};
     std::atomic<uint32_t> output_height_{270};
+    std::atomic<std::shared_ptr<const RenderConfig>> render_config_{nullptr};
+    std::atomic<std::shared_ptr<const RenderJob>> pending_render_job_{nullptr};
+    std::atomic<uint64_t> render_config_revision_{0};
+    std::atomic<uint64_t> render_generation_{0};
+    std::counting_semaphore<> render_wake_{0};
+    std::atomic<bool> render_stopping_{false};
+    LatestFrame<RenderFrame> frame_mailbox_;
+    RenderFrame render_frame_;
+    std::thread render_thread_;
     gs_texture_t *texture_ = nullptr;
-    bool texture_dirty_ = true;
+    uint32_t texture_width_ = 0;
+    uint32_t texture_height_ = 0;
+    uint64_t texture_config_revision_ = 0;
     bool texture_ready_logged_ = false;
     bool texture_failure_logged_ = false;
     bool has_last_state_ = false;
+    bool was_showing_ = false;
+    bool needs_redraw_ = true;
     GamepadState last_state_{};
-    std::string last_open_error_;
     std::string last_skin_error_;
     std::string visible_skin_error_;
     std::string skin_status_;
     obs_hotkey_id toggle_hotkey_id_ = OBS_INVALID_HOTKEY_ID;
     mutable std::mutex mutex_;
+    PerfStats perf_;
 };
 
 extern obs_source_info gamepad_source_info;
