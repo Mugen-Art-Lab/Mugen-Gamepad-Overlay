@@ -14,6 +14,19 @@
 - Continue to provide the OBS 32/33 Windows x64 plugin package layouts.
 - No browser source, JavaScript runtime, network input relay, or background network service is required.
 
+## 0.9.0 — повышение производительности и отзывчивости OBS
+
+### Улучшения
+
+- Повышена отзывчивость OBS при работе оверлея геймпада за счёт сокращения нагрузки на CPU при обработке ввода и отрисовке скинов.
+- Устранена ненужная фоновая обработка скрытых источников и источников в неактивных сценах.
+- Оптимизировано наложение импортированной графики с альфа-каналом: композиция изображений выполняется эффективнее с сохранением прозрачности и внешнего вида скинов.
+- Сохранена поддержка встроенного универсального скина, пресетов Input Overlay 5.x JSON+PNG, скинов GamepadViewer CSS и существующих настроек переназначения кнопок.
+
+### Совместимость
+
+- Сохранены варианты пакетов Windows x64 для OBS 32 и OBS 33.
+- Для работы плагина по-прежнему не требуются браузерный источник, JavaScript-движок, сетевой ретранслятор ввода или фоновая сетевая служба.
 
 ## 0.8.2 — redesigned skin, consistent sizing, OBS 32/33 compatibility
 
@@ -52,4 +65,3 @@
 - Advanced button, raw input, and trigger-source mapping.
 - Bilingual missing/invalid-skin error frames.
 - Per-source toggle hotkey.
-
