@@ -8,6 +8,9 @@
 
 namespace mugen {
 
+// Keep diagnostics aligned with the threshold used to decide whether a new frame is needed.
+inline constexpr float kInputStateChangeEpsilon = 0.004F;
+
 enum class Action : size_t {
     South,
     East,

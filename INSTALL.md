@@ -5,7 +5,7 @@
 ## Recommended installer
 
 1. Close OBS Studio completely.
-2. Run `Mugen-Gamepad-Overlay-0.8.2-Windows-x64-Setup.exe`.
+2. Run `Mugen-Gamepad-Overlay-0.9.0-Windows-x64-Setup.exe`.
 3. Accept the Windows administrator prompt.
 4. Start OBS Studio.
 5. Add a source and choose **Mugen Gamepad Overlay**.
@@ -37,7 +37,7 @@ In Mugen Gamepad Overlay source properties, turn on **Use one source size for al
 
 ## Standard manual ZIP
 
-Extract the contents of `Mugen-Gamepad-Overlay-0.8.2-Windows-x64.zip` into:
+Extract the contents of `Mugen-Gamepad-Overlay-0.9.0-Windows-x64.zip` into:
 
 `C:\ProgramData\obs-studio\plugins`
 
@@ -45,7 +45,7 @@ Both DLL locations shown above must be present to support OBS 32 and 33. To remo
 
 ## Portable/custom OBS ZIP
 
-Close OBS Studio, then extract `Mugen-Gamepad-Overlay-0.8.2-Windows-x64-portable.zip` into the root folder of the **portable** OBS installation.
+Close OBS Studio, then extract `Mugen-Gamepad-Overlay-0.9.0-Windows-x64-portable.zip` into the root folder of the **portable** OBS installation.
 
 The ZIP includes the OBS 33+ `plugins` structure **and** the OBS 32 `obs-plugins` / `data` structure:
 

@@ -1367,6 +1367,30 @@ bool load_gamepadviewer_skin(const std::string &css_path, GamepadViewerSkin &out
         error = "Controller background loaded, but no supported input layers were found";
         return false;
     }
+
+    // Compose state-independent artwork once when the additional memory is
+    // reasonable. Very large imported atlases retain the uncached path so the
+    // optimization cannot multiply their memory footprint without a bound.
+    constexpr uint64_t kMaxCompositeCacheBytes = 32ULL * 1024ULL * 1024ULL;
+    const uint64_t canvas_bytes = static_cast<uint64_t>(parsed.width) *
+                                 static_cast<uint64_t>(parsed.height) * 4ULL;
+    if (canvas_bytes <= kMaxCompositeCacheBytes) {
+        parsed.connected_background.resize(parsed.width, parsed.height);
+        parsed.connected_background.clear();
+        draw_layer(parsed.connected_background, parsed.base);
+        for (const GpvLayer &layer : parsed.static_layers)
+            draw_layer(parsed.connected_background, layer);
+        parsed.has_connected_background = true;
+    }
+
+    if (parsed.disconnected && canvas_bytes <= kMaxCompositeCacheBytes / 2ULL) {
+        parsed.disconnected_background.resize(parsed.width, parsed.height);
+        parsed.disconnected_background.clear();
+        draw_layer(parsed.disconnected_background, parsed.disconnected);
+        draw_layer(parsed.disconnected_background, parsed.disconnected_overlay);
+        parsed.has_disconnected_background = true;
+    }
+
     out = std::move(parsed);
     error.clear();
     return true;
@@ -1376,19 +1400,26 @@ void draw_gamepadviewer_skin(PixelCanvas &canvas, const GamepadViewerSkin &skin,
                              const GamepadState &state, float stick_travel,
                              float trigger_threshold)
 {
-    canvas.clear();
     if (!state.connected && skin.disconnected) {
-        draw_layer(canvas, skin.disconnected);
-        draw_layer(canvas, skin.disconnected_overlay);
-    } else {
-        draw_layer(canvas, skin.base);
+        if (skin.has_disconnected_background) {
+            canvas.copy_from(skin.disconnected_background);
+        } else {
+            canvas.clear();
+            draw_layer(canvas, skin.disconnected);
+            draw_layer(canvas, skin.disconnected_overlay);
+        }
+        return;
     }
 
-    if (!state.connected && skin.disconnected)
-        return;
-
-    for (const GpvLayer &layer : skin.static_layers)
-        draw_layer(canvas, layer);
+    if (skin.has_connected_background) {
+        // This copy replaces the former per-frame base + static-layer raster pass.
+        canvas.copy_from(skin.connected_background);
+    } else {
+        canvas.clear();
+        draw_layer(canvas, skin.base);
+        for (const GpvLayer &layer : skin.static_layers)
+            draw_layer(canvas, layer);
+    }
 
     draw_trigger(canvas, skin.left_trigger, state.left_trigger, trigger_threshold);
     draw_trigger(canvas, skin.right_trigger, state.right_trigger, trigger_threshold);

@@ -6,6 +6,7 @@
 #include <SDL3/SDL_main.h>
 #include <obs-module.h>
 
+#include "device_hub.hpp"
 #include "gamepad_source.hpp"
 
 #ifndef MUGEN_GAMEPAD_OVERLAY_VERSION
@@ -30,9 +31,13 @@ bool obs_module_load(void)
         return false;
     }
 
-    // We poll explicitly from the OBS source tick callback. No input thread,
-    // no keyboard hook, no browser, no WebSocket server.
+    // SDL input is polled once by a shared worker, never from OBS video_tick.
     SDL_SetGamepadEventsEnabled(false);
+    if (!mugen::start_device_hub()) {
+        blog(LOG_ERROR, "[Mugen Gamepad Overlay] Could not start the SDL device worker");
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        return false;
+    }
 
     obs_register_source(&mugen::gamepad_source_info);
     blog(LOG_INFO, "[Mugen Gamepad Overlay] Loaded (%s)", MUGEN_GAMEPAD_OVERLAY_VERSION);
@@ -41,6 +46,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+    mugen::stop_device_hub();
     SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     blog(LOG_INFO, "[Mugen Gamepad Overlay] Unloaded");
 }

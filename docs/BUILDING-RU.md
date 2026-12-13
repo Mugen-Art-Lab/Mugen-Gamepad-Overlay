@@ -33,9 +33,9 @@ BUILD_WINDOWS.cmd
 
 ## Сборка через GitHub Actions
 
-Также доступен ручной workflow **Actions → Windows Release Build → Run workflow**.
+Workflow **Windows Release Build** в GitHub Actions автоматически запускается для Pull Request, направленных в `main`. Его также можно запустить вручную через **Actions → Windows Release Build → Run workflow**.
 
-Он собирает выбранную ветку на чистом Windows-runner GitHub, проверяет наличие ожидаемых релизных файлов и их SHA-256, после чего загружает результат как временный Actions artifact. Запуск workflow **не создаёт и не публикует GitHub Release** — решение о публикации релиза остаётся ручным.
+Он собирает выбранную ветку на чистом GitHub-hosted Windows runner, запускает регрессионные C++-тесты, проверяет релизные файлы и их SHA-256, после чего загружает результат как временный Actions artifact. Workflow **не создаёт и не публикует GitHub Release** — решение о публикации остаётся ручным.
 
 Это позволяет получать чистую воспроизводимую сборку без хранения локальной рабочей папки OBS и скачанных сборочных зависимостей.
 

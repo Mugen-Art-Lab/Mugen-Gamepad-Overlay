@@ -9,6 +9,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 
 project(${_name} VERSION ${_version} LANGUAGES C CXX)
 
+include(CTest)
 include(compilerconfig)
 include(defaults)
 include(helpers)
@@ -78,6 +79,9 @@ target_sources(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
     src/plugin-main.cpp
+    src/device_hub.cpp
+    src/device_hub.hpp
+    src/frame_mailbox.hpp
     src/gamepad_source.cpp
     src/gamepad_source.hpp
     src/gamepadviewer_skin.cpp
@@ -123,3 +127,31 @@ else()
 endif()
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+
+
+if(BUILD_TESTING)
+  add_executable(mugen_gamepad_overlay_frame_mailbox_tests
+    src/frame_mailbox_test.cpp
+    src/frame_mailbox.hpp
+  )
+  target_compile_features(mugen_gamepad_overlay_frame_mailbox_tests PRIVATE cxx_std_20)
+  target_include_directories(mugen_gamepad_overlay_frame_mailbox_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  add_test(NAME frame-mailbox-latest-wins
+    COMMAND mugen_gamepad_overlay_frame_mailbox_tests
+  )
+
+  add_executable(mugen_gamepad_overlay_pixel_canvas_tests
+    src/pixel_canvas_test.cpp
+    src/pixel_canvas.cpp
+    src/pixel_canvas.hpp
+  )
+  target_compile_features(mugen_gamepad_overlay_pixel_canvas_tests PRIVATE cxx_std_20)
+  target_include_directories(mugen_gamepad_overlay_pixel_canvas_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  add_test(NAME pixel-canvas-blit-rgba-clipping-alpha
+    COMMAND mugen_gamepad_overlay_pixel_canvas_tests
+  )
+endif()

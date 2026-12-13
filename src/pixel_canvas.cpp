@@ -61,14 +61,16 @@ void PixelCanvas::copy_from(const PixelCanvas &source)
 
 void PixelCanvas::clear(Color color)
 {
-    for (uint32_t y = 0; y < height_; ++y) {
-        for (uint32_t x = 0; x < width_; ++x) {
-            const size_t i = (static_cast<size_t>(y) * width_ + x) * 4U;
-            pixels_[i + 0] = color.r;
-            pixels_[i + 1] = color.g;
-            pixels_[i + 2] = color.b;
-            pixels_[i + 3] = color.a;
-        }
+    if (color.r == 0 && color.g == 0 && color.b == 0 && color.a == 0) {
+        std::fill(pixels_.begin(), pixels_.end(), uint8_t{0});
+        return;
+    }
+
+    for (size_t i = 0; i < pixels_.size(); i += 4U) {
+        pixels_[i + 0] = color.r;
+        pixels_[i + 1] = color.g;
+        pixels_[i + 2] = color.b;
+        pixels_[i + 3] = color.a;
     }
 }
 
@@ -269,21 +271,69 @@ void PixelCanvas::blit_rgba(const uint8_t *source, uint32_t source_width, uint32
     if (!source || source_width == 0 || source_height == 0 || width <= 0 || height <= 0)
         return;
 
-    for (int row = 0; row < height; ++row) {
-        const int sy = source_y + row;
-        const int dy = dest_y + row;
-        if (sy < 0 || sy >= static_cast<int>(source_height) || dy < 0 || dy >= static_cast<int>(height_))
-            continue;
+    // Clip the source and destination rectangles once. The previous pixel loop
+    // repeated four bounds checks and a blend_pixel call for every atlas pixel.
+    const int64_t x_begin = std::max({int64_t{0}, -static_cast<int64_t>(source_x),
+                                      -static_cast<int64_t>(dest_x)});
+    const int64_t y_begin = std::max({int64_t{0}, -static_cast<int64_t>(source_y),
+                                      -static_cast<int64_t>(dest_y)});
+    const int64_t x_end = std::min({static_cast<int64_t>(width),
+                                    static_cast<int64_t>(source_width) - source_x,
+                                    static_cast<int64_t>(width_) - dest_x});
+    const int64_t y_end = std::min({static_cast<int64_t>(height),
+                                    static_cast<int64_t>(source_height) - source_y,
+                                    static_cast<int64_t>(height_) - dest_y});
+    if (x_begin >= x_end || y_begin >= y_end)
+        return;
 
-        for (int col = 0; col < width; ++col) {
-            const int sx = source_x + col;
-            const int dx = dest_x + col;
-            if (sx < 0 || sx >= static_cast<int>(source_width) || dx < 0 || dx >= static_cast<int>(width_))
+    const size_t copy_width = static_cast<size_t>(x_end - x_begin);
+    const size_t source_pitch = static_cast<size_t>(source_width) * 4U;
+    const size_t destination_pitch = static_cast<size_t>(width_) * 4U;
+    const size_t source_x_offset =
+        static_cast<size_t>(static_cast<int64_t>(source_x) + x_begin) * 4U;
+    const size_t destination_x_offset =
+        static_cast<size_t>(static_cast<int64_t>(dest_x) + x_begin) * 4U;
+
+    const uint8_t *source_row =
+        source + static_cast<size_t>(static_cast<int64_t>(source_y) + y_begin) * source_pitch +
+        source_x_offset;
+    uint8_t *destination_row =
+        pixels_.data() + static_cast<size_t>(static_cast<int64_t>(dest_y) + y_begin) *
+                             destination_pitch +
+        destination_x_offset;
+
+    for (int64_t row = y_begin; row < y_end; ++row) {
+        const uint8_t *src = source_row;
+        uint8_t *dst = destination_row;
+        for (size_t col = 0; col < copy_width; ++col, src += 4U, dst += 4U) {
+            const uint32_t alpha = src[3];
+            if (alpha == 0U)
                 continue;
 
-            const size_t index = (static_cast<size_t>(sy) * source_width + static_cast<uint32_t>(sx)) * 4U;
-            blend_pixel(dx, dy, Color{source[index + 0], source[index + 1], source[index + 2], source[index + 3]});
+            if (alpha == 255U) {
+                // Opaque atlas pixels need no blending at all.
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dst[3] = 255U;
+                continue;
+            }
+
+            const uint32_t inverse_alpha = 255U - alpha;
+            dst[0] = static_cast<uint8_t>(
+                (static_cast<uint32_t>(src[0]) * alpha +
+                 static_cast<uint32_t>(dst[0]) * inverse_alpha) / 255U);
+            dst[1] = static_cast<uint8_t>(
+                (static_cast<uint32_t>(src[1]) * alpha +
+                 static_cast<uint32_t>(dst[1]) * inverse_alpha) / 255U);
+            dst[2] = static_cast<uint8_t>(
+                (static_cast<uint32_t>(src[2]) * alpha +
+                 static_cast<uint32_t>(dst[2]) * inverse_alpha) / 255U);
+            dst[3] = static_cast<uint8_t>(
+                alpha + (static_cast<uint32_t>(dst[3]) * inverse_alpha) / 255U);
         }
+        source_row += source_pitch;
+        destination_row += destination_pitch;
     }
 }
 
@@ -308,72 +358,120 @@ void PixelCanvas::blit_rgba_scaled(const uint8_t *source, uint32_t source_width,
     if (painted_width <= 0 || painted_height <= 0)
         return;
 
-    for (int row = 0; row < dest_height; ++row) {
-        const int dy = dest_y + row;
-        if (dy < 0 || dy >= static_cast<int>(height_))
+    // Clip once instead of testing the destination bounds for every pixel.
+    const int left = std::max(0, dest_x);
+    const int top = std::max(0, dest_y);
+    const int right = std::min(static_cast<int>(width_), dest_x + dest_width);
+    const int bottom = std::min(static_cast<int>(height_), dest_y + dest_height);
+    if (left >= right || top >= bottom)
+        return;
+
+    const float clamped_saturation = std::clamp(saturation, 0.0F, 4.0F);
+    const bool adjust_saturation = std::abs(clamped_saturation - 1.0F) > 0.001F;
+    const bool adjust_hue = std::abs(hue_rotation) > 0.001F;
+
+    float hue_r0 = 1.0F, hue_g0 = 0.0F, hue_b0 = 0.0F;
+    float hue_r1 = 0.0F, hue_g1 = 1.0F, hue_b1 = 0.0F;
+    float hue_r2 = 0.0F, hue_g2 = 0.0F, hue_b2 = 1.0F;
+    if (adjust_hue) {
+        constexpr float kPi = 3.14159265358979323846F;
+        const float radians = hue_rotation * kPi / 180.0F;
+        const float cosine = std::cos(radians);
+        const float sine = std::sin(radians);
+        hue_r0 = 0.213F + 0.787F * cosine - 0.213F * sine;
+        hue_g0 = 0.715F - 0.715F * cosine - 0.715F * sine;
+        hue_b0 = 0.072F - 0.072F * cosine + 0.928F * sine;
+        hue_r1 = 0.213F - 0.213F * cosine + 0.143F * sine;
+        hue_g1 = 0.715F + 0.285F * cosine + 0.140F * sine;
+        hue_b1 = 0.072F - 0.072F * cosine - 0.283F * sine;
+        hue_r2 = 0.213F - 0.213F * cosine - 0.787F * sine;
+        hue_g2 = 0.715F - 0.715F * cosine + 0.715F * sine;
+        hue_b2 = 0.072F + 0.928F * cosine + 0.072F * sine;
+    }
+
+    for (int dy = top; dy < bottom; ++dy) {
+        const int row = dy - dest_y;
+        const int local_y = row - background_y;
+        if (local_y < 0 || local_y >= painted_height)
             continue;
 
-        for (int col = 0; col < dest_width; ++col) {
-            const int dx = dest_x + col;
-            if (dx < 0 || dx >= static_cast<int>(width_))
-                continue;
+        const int sy = static_cast<int>((static_cast<int64_t>(local_y) * source_height) /
+                                        static_cast<uint32_t>(painted_height));
+        const size_t source_row = static_cast<size_t>(sy) * source_width * 4U;
+        const size_t destination_row = static_cast<size_t>(dy) * width_ * 4U;
 
-            // CSS transforms mirror the already clipped element box. Apply the
-            // mirror before resolving background-position/background-size so a
-            // large sprite sheet behaves exactly like a browser element.
+        for (int dx = left; dx < right; ++dx) {
+            const int col = dx - dest_x;
+            // Mirror the clipped element box before resolving its sprite sheet.
             const int local_x = (flip_x ? (dest_width - 1 - col) : col) - background_x;
-            const int local_y = row - background_y;
-            if (local_x < 0 || local_y < 0 ||
-                local_x >= painted_width || local_y >= painted_height)
+            if (local_x < 0 || local_x >= painted_width)
                 continue;
 
             const int sx = static_cast<int>((static_cast<int64_t>(local_x) * source_width) /
                                             static_cast<uint32_t>(painted_width));
-            const int sy = static_cast<int>((static_cast<int64_t>(local_y) * source_height) /
-                                            static_cast<uint32_t>(painted_height));
-            if (sx < 0 || sy < 0 || sx >= static_cast<int>(source_width) ||
-                sy >= static_cast<int>(source_height))
+            const size_t source_index = source_row + static_cast<size_t>(sx) * 4U;
+            const uint8_t source_alpha = source[source_index + 3];
+            if (source_alpha == 0)
                 continue;
 
-            const size_t index = (static_cast<size_t>(sy) * source_width +
-                                  static_cast<uint32_t>(sx)) * 4U;
-            float red = static_cast<float>(source[index + 0]);
-            float green = static_cast<float>(source[index + 1]);
-            float blue = static_cast<float>(source[index + 2]);
+            uint8_t red = source[source_index + 0];
+            uint8_t green = source[source_index + 1];
+            uint8_t blue = source[source_index + 2];
+            if (adjust_saturation || adjust_hue) {
+                float r = static_cast<float>(red);
+                float g = static_cast<float>(green);
+                float b = static_cast<float>(blue);
 
-            const float clamped_saturation = std::clamp(saturation, 0.0F, 4.0F);
-            if (std::abs(clamped_saturation - 1.0F) > 0.001F) {
-                const float gray = 0.2126F * red + 0.7152F * green + 0.0722F * blue;
-                red = gray + (red - gray) * clamped_saturation;
-                green = gray + (green - gray) * clamped_saturation;
-                blue = gray + (blue - gray) * clamped_saturation;
+                if (adjust_saturation) {
+                    const float gray = 0.2126F * r + 0.7152F * g + 0.0722F * b;
+                    r = gray + (r - gray) * clamped_saturation;
+                    g = gray + (g - gray) * clamped_saturation;
+                    b = gray + (b - gray) * clamped_saturation;
+                }
+
+                if (adjust_hue) {
+                    const float old_r = r;
+                    const float old_g = g;
+                    const float old_b = b;
+                    r = hue_r0 * old_r + hue_g0 * old_g + hue_b0 * old_b;
+                    g = hue_r1 * old_r + hue_g1 * old_g + hue_b1 * old_b;
+                    b = hue_r2 * old_r + hue_g2 * old_g + hue_b2 * old_b;
+                }
+
+                red = static_cast<uint8_t>(std::lround(std::clamp(r, 0.0F, 255.0F)));
+                green = static_cast<uint8_t>(std::lround(std::clamp(g, 0.0F, 255.0F)));
+                blue = static_cast<uint8_t>(std::lround(std::clamp(b, 0.0F, 255.0F)));
             }
 
-            if (std::abs(hue_rotation) > 0.001F) {
-                constexpr float kPi = 3.14159265358979323846F;
-                const float radians = hue_rotation * kPi / 180.0F;
-                const float cosine = std::cos(radians);
-                const float sine = std::sin(radians);
-                const float old_red = red;
-                const float old_green = green;
-                const float old_blue = blue;
-                red = (0.213F + 0.787F * cosine - 0.213F * sine) * old_red +
-                      (0.715F - 0.715F * cosine - 0.715F * sine) * old_green +
-                      (0.072F - 0.072F * cosine + 0.928F * sine) * old_blue;
-                green = (0.213F - 0.213F * cosine + 0.143F * sine) * old_red +
-                        (0.715F + 0.285F * cosine + 0.140F * sine) * old_green +
-                        (0.072F - 0.072F * cosine - 0.283F * sine) * old_blue;
-                blue = (0.213F - 0.213F * cosine - 0.787F * sine) * old_red +
-                       (0.715F - 0.715F * cosine + 0.715F * sine) * old_green +
-                       (0.072F + 0.928F * cosine + 0.072F * sine) * old_blue;
+            const uint8_t alpha = opacity == 255
+                                      ? source_alpha
+                                      : static_cast<uint8_t>(
+                                            (static_cast<uint32_t>(source_alpha) * opacity) / 255U);
+            if (alpha == 0)
+                continue;
+
+            const size_t destination_index = destination_row + static_cast<size_t>(dx) * 4U;
+            if (alpha == 255) {
+                pixels_[destination_index + 0] = red;
+                pixels_[destination_index + 1] = green;
+                pixels_[destination_index + 2] = blue;
+                pixels_[destination_index + 3] = 255;
+                continue;
             }
 
-            const uint8_t alpha = static_cast<uint8_t>(
-                (static_cast<uint32_t>(source[index + 3]) * opacity) / 255U);
-            blend_pixel(dx, dy, Color{
-                static_cast<uint8_t>(std::lround(std::clamp(red, 0.0F, 255.0F))),
-                static_cast<uint8_t>(std::lround(std::clamp(green, 0.0F, 255.0F))),
-                static_cast<uint8_t>(std::lround(std::clamp(blue, 0.0F, 255.0F))), alpha});
+            const uint32_t inverse_alpha = 255U - alpha;
+            pixels_[destination_index + 0] = static_cast<uint8_t>(
+                (static_cast<uint32_t>(red) * alpha +
+                 static_cast<uint32_t>(pixels_[destination_index + 0]) * inverse_alpha) / 255U);
+            pixels_[destination_index + 1] = static_cast<uint8_t>(
+                (static_cast<uint32_t>(green) * alpha +
+                 static_cast<uint32_t>(pixels_[destination_index + 1]) * inverse_alpha) / 255U);
+            pixels_[destination_index + 2] = static_cast<uint8_t>(
+                (static_cast<uint32_t>(blue) * alpha +
+                 static_cast<uint32_t>(pixels_[destination_index + 2]) * inverse_alpha) / 255U);
+            pixels_[destination_index + 3] = static_cast<uint8_t>(
+                alpha + (static_cast<uint32_t>(pixels_[destination_index + 3]) *
+                         inverse_alpha) / 255U);
         }
     }
 }

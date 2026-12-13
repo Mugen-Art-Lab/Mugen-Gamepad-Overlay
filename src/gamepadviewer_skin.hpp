@@ -57,6 +57,11 @@ struct GamepadViewerSkin {
     std::optional<GpvLayer> disconnected;
     std::optional<GpvLayer> disconnected_overlay;
     std::vector<GpvLayer> static_layers;
+    // State-independent artwork is rasterized once when the skin is loaded.
+    PixelCanvas connected_background{1, 1};
+    PixelCanvas disconnected_background{1, 1};
+    bool has_connected_background = false;
+    bool has_disconnected_background = false;
     std::array<GpvLayerPair, static_cast<size_t>(Action::Count)> actions{};
     GpvTriggerVisual left_trigger;
     GpvTriggerVisual right_trigger;

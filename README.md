@@ -1,4 +1,4 @@
-# Mugen Gamepad Overlay 0.8.2
+# Mugen Gamepad Overlay 0.9.0
 
 [Русская версия](README-RU.md)
 
@@ -22,12 +22,12 @@ Use the files attached to the latest [GitHub Release](https://github.com/Mugen-A
 
 The automatically generated **Source code** archives on GitHub contain the project source, not a ready-to-install plugin.
 
-## What's new in 0.8.2
+## What's new in 0.9.0
 
-- Redesigned built-in technical skin with automatic Xbox-like, PlayStation-like and Nintendo-like layouts.
-- Optional **one source size for all skins (1120×640)**: switch between built-in, Input Overlay and GamepadViewer artwork without changing the source dimensions. Enable it in source properties, then resize the source once in the OBS scene. It is **off by default** to preserve existing scenes.
-- OBS Studio 33 compatibility fix without dropping OBS Studio 32 support; compatible package layouts and plugin version metadata.
-- The official [Mugen Art Lab website](https://mugenartlab.com/) is linked from the plugin and installer for feedback and project information.
+- **Improved OBS responsiveness.** Controller input and overlay updates are handled more efficiently, reducing CPU overhead while OBS is rendering.
+- **Less background work.** Hidden and inactive overlay sources avoid unnecessary processing.
+- **Faster skin composition.** Imported artwork is rendered more efficiently while preserving transparency and visual appearance.
+- The built-in, Input Overlay 5.x and GamepadViewer skin sources remain supported.
 
 ## Highlights
 
@@ -48,7 +48,7 @@ The automatically generated **Source code** archives on GitHub contain the proje
 ### Installer — recommended
 
 1. Close OBS Studio completely.
-2. Run `Mugen-Gamepad-Overlay-0.8.2-Windows-x64-Setup.exe`.
+2. Run `Mugen-Gamepad-Overlay-0.9.0-Windows-x64-Setup.exe`.
 3. Start OBS Studio and add a new **Mugen Gamepad Overlay** source.
 
 The installer uses the all-users plugin directory:
@@ -72,13 +72,13 @@ More information: [skin sources](docs/SKIN-SOURCES.md) and [GamepadViewer compat
 
 Automatic labels follow the controller type and layout reported by Windows and SDL. They may differ from the markings on the physical controller because of Bluetooth/XInput/DInput modes, drivers, Steam Input, DS4Windows, adapters, or virtual controllers.
 
-Verified real-device scenarios include DualSense, Xbox-compatible controllers, Flydigi Vader 2 Pro through USB and its receiver, 8BitDo M30 in multiple modes, SVEN X-PAD, and Flipper Zero in USB Game Controller mode. Specialized raw Joystick/HOTAS devices are outside the 0.8.2 scope.
+Verified real-device scenarios include DualSense, Xbox-compatible controllers, Flydigi Vader 2 Pro through USB and its receiver, 8BitDo M30 in multiple modes, SVEN X-PAD, and Flipper Zero in USB Game Controller mode. Specialized raw Joystick/HOTAS devices are outside the current scope.
 
 More detail: [Controller detection and connection modes](docs/CONTROLLER-DETECTION.md).
 
 ## Known limits
 
-- Windows x64 only in 0.8.2.
+- Windows x64 only.
 - Raw SDL Joystick/HOTAS devices are not supported unless SDL exposes them as a Gamepad.
 - Arbitrary browser CSS, JavaScript, HTML, remote assets, and CSS animation are not guaranteed.
 - Old Input Overlay INI presets and RetroArch CFG overlays are not supported.
@@ -86,7 +86,7 @@ More detail: [Controller detection and connection modes](docs/CONTROLLER-DETECTI
 
 ## Building from source
 
-The repository keeps the plugin-specific source compact. `BUILD_WINDOWS.cmd` creates an ignored local workspace from a pinned revision of the official OBS plugin template, builds the Windows x64 Release configuration, and prepares the installer and ZIP packages. A manual **Windows Release Build** workflow in GitHub Actions can perform the same clean release build remotely and upload a temporary artifact without publishing a GitHub Release.
+The repository keeps the plugin-specific source compact. `BUILD_WINDOWS.cmd` creates an ignored local workspace from a pinned revision of the official OBS plugin template, builds the Windows x64 Release configuration, runs the regression tests, and prepares the installer and ZIP packages. The **Windows Release Build** workflow runs automatically for pull requests targeting `main` and can also be started manually. It builds on a GitHub-hosted Windows runner, validates the packages, and uploads a temporary artifact without publishing a GitHub Release.
 
 See [BUILDING.md](docs/BUILDING.md) for prerequisites and the exact process.
 
@@ -101,7 +101,7 @@ See [BUILDING.md](docs/BUILDING.md) for prerequisites and the exact process.
 
 ## Privacy
 
-The plugin reads controller input locally. It does not include telemetry, advertisements, a browser engine, or automatic/background network requests. The **About** buttons open the plugin's GitHub repository or the Mugen Art Lab website in your system browser **only when clicked**. No website connection is required to use the overlay.
+The plugin reads controller input locally. It does not send telemetry, include advertisements, use a browser engine, or make automatic/background network requests. The **About** buttons open the plugin's GitHub repository or the Mugen Art Lab website in your system browser **only when clicked**. No website connection is required to use the overlay.
 
 ## AI development disclosure
 

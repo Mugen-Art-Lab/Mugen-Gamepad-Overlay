@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 — improved OBS performance and responsiveness
+
+### Improvements
+
+- Improve OBS responsiveness while a gamepad overlay is active by reducing the CPU work associated with controller updates and skin rendering.
+- Avoid unnecessary processing for hidden sources and sources in inactive scenes.
+- Optimize alpha-aware image composition for imported skins while preserving their transparency and visual appearance.
+- Retain the built-in universal skin, Input Overlay 5.x JSON+PNG presets, GamepadViewer CSS skins, and existing controller mapping options.
+
+### Compatibility
+
+- Continue to provide the OBS 32/33 Windows x64 plugin package layouts.
+- No browser source, JavaScript runtime, network input relay, or background network service is required.
+
+
 ## 0.8.2 — redesigned skin, consistent sizing, OBS 32/33 compatibility
 
 ### Changes

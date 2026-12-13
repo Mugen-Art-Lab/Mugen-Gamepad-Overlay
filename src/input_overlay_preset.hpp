@@ -38,6 +38,20 @@ struct InputOverlayElement {
     bool trigger_mode = false;
 };
 
+enum InputOverlayAxisUsage : std::uint8_t {
+    InputOverlayUseLeftX = 1u << 0,
+    InputOverlayUseLeftY = 1u << 1,
+    InputOverlayUseRightX = 1u << 2,
+    InputOverlayUseRightY = 1u << 3,
+    InputOverlayUseLeftTrigger = 1u << 4,
+    InputOverlayUseRightTrigger = 1u << 5,
+};
+
+struct InputOverlayInputUsage {
+    std::uint8_t analog_axes = 0;
+    std::uint32_t buttons = 0;
+};
+
 struct InputOverlayPreset {
     uint32_t width = 1;
     uint32_t height = 1;
@@ -54,6 +68,7 @@ struct InputOverlayPreset {
 
 bool load_input_overlay_preset(const std::string &config_path, const std::string &image_path,
                                InputOverlayPreset &out, std::string &error);
+InputOverlayInputUsage input_overlay_input_usage(const InputOverlayPreset &preset);
 void draw_input_overlay_preset(PixelCanvas &canvas, const InputOverlayPreset &preset,
                                const GamepadState &state);
 

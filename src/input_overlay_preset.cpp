@@ -783,6 +783,78 @@ bool load_input_overlay_preset(const std::string &config_path, const std::string
     return true;
 }
 
+InputOverlayInputUsage input_overlay_input_usage(const InputOverlayPreset &preset)
+{
+    InputOverlayInputUsage usage;
+    static_assert(static_cast<size_t>(Action::Count) <= 32);
+
+    const auto mark_button = [&](Action action) {
+        if (action != Action::Count)
+            usage.buttons |= (1u << static_cast<size_t>(action));
+    };
+
+    for (const InputOverlayElement &element : preset.elements) {
+        switch (element.type) {
+        case InputOverlayElementType::Button: {
+            const int active_y = element.source_y + element.height + kPressedTextureGap;
+            if (source_rect_inside(preset, element.source_x, active_y,
+                                   element.width, element.height))
+                mark_button(action_from_input_overlay_code(element.code));
+            break;
+        }
+        case InputOverlayElementType::AnalogStick: {
+            if (element.stick_radius > 0) {
+                if (element.side == 0) {
+                    usage.analog_axes |= InputOverlayUseLeftX | InputOverlayUseLeftY;
+                } else {
+                    usage.analog_axes |= InputOverlayUseRightX | InputOverlayUseRightY;
+                }
+            }
+            const int active_y = element.source_y + element.height + kPressedTextureGap;
+            if (source_rect_inside(preset, element.source_x, active_y,
+                                   element.width, element.height))
+                mark_button(element.side == 0 ? Action::LeftStick : Action::RightStick);
+            break;
+        }
+        case InputOverlayElementType::Trigger: {
+            const int active_y = element.source_y + element.height + kPressedTextureGap;
+            if (source_rect_inside(preset, element.source_x, active_y,
+                                   element.width, element.height)) {
+                usage.analog_axes |= element.side == 0
+                                         ? InputOverlayUseLeftTrigger
+                                         : InputOverlayUseRightTrigger;
+            }
+            break;
+        }
+        case InputOverlayElementType::DpadStick: {
+            bool has_direction_frame = false;
+            for (int offset = 1; offset <= 8; ++offset) {
+                const int source_x = element.source_x +
+                                     (element.width + kPressedTextureGap) * offset;
+                if (source_rect_inside(preset, source_x, element.source_y,
+                                       element.width, element.height)) {
+                    has_direction_frame = true;
+                    break;
+                }
+            }
+            if (has_direction_frame) {
+                mark_button(Action::DpadUp);
+                mark_button(Action::DpadDown);
+                mark_button(Action::DpadLeft);
+                mark_button(Action::DpadRight);
+            }
+            break;
+        }
+        case InputOverlayElementType::StaticTexture:
+        case InputOverlayElementType::GamepadId:
+        case InputOverlayElementType::Unsupported:
+            break;
+        }
+    }
+
+    return usage;
+}
+
 void draw_input_overlay_preset(PixelCanvas &canvas, const InputOverlayPreset &preset,
                                const GamepadState &state)
 {
