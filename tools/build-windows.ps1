@@ -130,6 +130,20 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+$ctest = Join-Path (Split-Path $cmake -Parent) "ctest.exe"
+if (-not (Test-Path $ctest)) {
+    $ctestCommand = Get-Command ctest.exe -ErrorAction SilentlyContinue
+    if ($ctestCommand) { $ctest = $ctestCommand.Source }
+}
+if (-not (Test-Path $ctest)) {
+    throw "CTest was not found beside CMake or on PATH."
+}
+Write-Host "Running C++ regression tests..."
+& $ctest --test-dir (Join-Path $projectRoot "build_x64") -C $Configuration --output-on-failure
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+
 $dist = Join-Path $projectRoot "dist"
 if (Test-Path $dist) {
     Remove-Item -Recurse -Force $dist
