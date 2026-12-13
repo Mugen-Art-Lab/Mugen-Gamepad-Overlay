@@ -33,9 +33,9 @@ Later local builds reuse the same workspace and downloaded dependencies.
 
 ## GitHub Actions build
 
-A manual GitHub Actions workflow is also available under **Actions → Windows Release Build → Run workflow**.
+The **Windows Release Build** GitHub Actions workflow runs automatically for pull requests targeting `main`. It can also be started manually under **Actions → Windows Release Build → Run workflow**.
 
-It builds the selected branch on a clean GitHub-hosted Windows runner, validates the expected release files and their SHA-256 checksums, and uploads the result as a temporary Actions artifact. Running the workflow does **not** create or publish a GitHub Release; release publication remains a separate manual decision.
+The workflow builds on a clean GitHub-hosted Windows runner, runs the C++ regression tests, validates the expected release files and their SHA-256 checksums, and uploads the result as a temporary Actions artifact. It does **not** create or publish a GitHub Release; release publication remains a separate manual decision.
 
 This is useful for clean reproducible builds without keeping the generated OBS workspace and downloaded build dependencies on the local machine.
 

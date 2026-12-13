@@ -5,7 +5,7 @@
 ## Рекомендуемый установщик
 
 1. Полностью закройте OBS Studio.
-2. Запустите `Mugen-Gamepad-Overlay-0.8.2-Windows-x64-Setup.exe`.
+2. Запустите `Mugen-Gamepad-Overlay-0.9.0-Windows-x64-Setup.exe`.
 3. Подтвердите запрос прав администратора Windows.
 4. Запустите OBS Studio.
 5. Добавьте источник **Mugen Gamepad Overlay**.
@@ -37,7 +37,7 @@ OBS 33 сначала загружает новый вариант и игнор
 
 ## Стандартный ZIP
 
-Распакуйте содержимое `Mugen-Gamepad-Overlay-0.8.2-Windows-x64.zip` в:
+Распакуйте содержимое `Mugen-Gamepad-Overlay-0.9.0-Windows-x64.zip` в:
 
 `C:\ProgramData\obs-studio\plugins`
 
@@ -45,7 +45,7 @@ OBS 33 сначала загружает новый вариант и игнор
 
 ## ZIP для portable OBS
 
-Закройте OBS Studio и распакуйте `Mugen-Gamepad-Overlay-0.8.2-Windows-x64-portable.zip` в **корневую папку portable OBS**.
+Закройте OBS Studio и распакуйте `Mugen-Gamepad-Overlay-0.9.0-Windows-x64-portable.zip` в **корневую папку portable OBS**.
 
 Архив содержит новый формат OBS 33+ и старый формат OBS 32:
 
